@@ -18,13 +18,20 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   10-second toast or Cmd/Ctrl+Z. Added the toast viewport so undo actions are visible.
   Create, single move, and batch move use persisted idempotency keys; mutations
   enforce 60/minute and batch moves 10/minute per user.
+- Phase 4 Trash: implementation complete; database-backed verification is blocked.
+  Folder trash now includes descendant media in one batch; restore handles name
+  conflicts, unavailable parents, and configured limits. Added paginated batch
+  metadata, size-aware permanent-delete confirmation, surfaced storage failures,
+  and an hourly retrying purge worker. The library exposes Trash actions, counts,
+  retention details, restore, and confirmation flows.
 
 ## Risks and verification
 
-- `frontend/yarn verify` passes (build, lint, formatting, 4 suites/25 tests).
-- `yarn test-server` remains blocked by Yarn parsing `${DB_URL/.../...}`. Running its
-  equivalent Go integration command directly passes all backend packages, including
-  idempotency and rate-limit endpoint tests.
+- `frontend/yarn verify` passes (build, lint, formatting, 5 suites/27 tests).
+- `cd backend && go test ./...` passes.
+- `yarn test-server` remains blocked by Yarn parsing `${DB_URL/.../...}`. The focused
+  Trash integration test compiles but cannot connect to local PostgreSQL:
+  authentication fails for `postgres`; its runtime assertions remain unverified.
 - Move undo is version-checked; rename, empty-folder-create, trash, and restore undo
   remain for the Interactions phase.
 - The read API omits media size metadata; size sorting is disabled and list sizes
@@ -36,9 +43,11 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 
 ## Phases
 
-2. Browse UI **done** → 3. Mutations **done** → 4. Trash → 5. Interactions → 6. Polish.
+2. Browse UI **done** → 3. Mutations **done** → 4. Trash implemented
+   (integration verification pending) → 5. Interactions → 6. Polish.
 
-Next action: implement Phase 4 Trash only.
+Next action: rerun the focused Trash integration test with a working test database,
+then implement Phase 5 Interactions only.
 
 ## Agent method
 
@@ -49,8 +58,9 @@ commands, then record verified outcomes, blockers, and one next action.
 ## Paste-ready continuation prompt
 
 ```text
-Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. Implement
-Phase 4 Trash only; read the relevant spec sections and applicable
+Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. First verify
+Phase 4 Trash with a working test database, then implement Phase 5 Interactions only;
+read the relevant spec sections and applicable
 AGENTS.md. Add focused tests, preserve unrelated work, run both required verification
 commands, and update this handoff with concise verified progress, blockers, and next action.
 ```

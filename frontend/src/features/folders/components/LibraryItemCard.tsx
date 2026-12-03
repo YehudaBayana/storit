@@ -1,7 +1,7 @@
 "use client";
 
 import { ActionIcon, Box, Group, Image, Menu, Text, UnstyledButton } from "@mantine/core";
-import { FiFolder, FiMoreVertical, FiVideo } from "react-icons/fi";
+import { FiFolder, FiMoreVertical, FiTrash2, FiVideo } from "react-icons/fi";
 import { getVideoThumbnailUrl } from "@/features/videos/api/videos";
 import { formatDate } from "@/features/videos/utils/formatters";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
@@ -22,6 +22,7 @@ interface LibraryItemCardProps {
   onOpen: () => void;
   onRename: () => void;
   onMove: () => void;
+  onTrash: () => void;
 }
 
 export function LibraryItemCard({
@@ -38,6 +39,7 @@ export function LibraryItemCard({
   onOpen,
   onRename,
   onMove,
+  onTrash,
 }: LibraryItemCardProps) {
   const isFolder = item.item_type === "folder";
   const typeLabel = isFolder ? "Folder" : item.media_type || "Media";
@@ -71,6 +73,9 @@ export function LibraryItemCard({
       <Menu.Dropdown>
         {isFolder && <Menu.Item onClick={onRename}>Rename</Menu.Item>}
         <Menu.Item onClick={onMove}>Move</Menu.Item>
+        <Menu.Item color="red" leftSection={<FiTrash2 size={14} />} onClick={onTrash}>
+          Move to Trash
+        </Menu.Item>
       </Menu.Dropdown>
     </Menu>
   );

@@ -71,6 +71,9 @@ const (
 	FolderBatchMovesPerMinute         = 10
 	FolderMutationRateWindow          = time.Minute
 	MaxFolderIdempotencyKeyLength     = 128
+	TrashPurgeInterval                = time.Hour
+	TrashPurgeBatchSize               = 100
+	TrashTypedConfirmationItemLimit   = 1000
 )
 
 // Auth.

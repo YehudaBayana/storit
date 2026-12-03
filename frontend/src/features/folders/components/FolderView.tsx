@@ -28,6 +28,7 @@ import {
   usePermanentlyDeleteTrashBatch,
   useBatchTrashItems,
   useBatchMoveItems,
+  useTrashItemCount,
 } from "../query/useFolders";
 import { LibraryItem } from "../api/folders";
 import { useToastStore } from "@/store/useToastStore";
@@ -41,6 +42,8 @@ import { useFolderKeyboardShortcuts } from "../hooks/useFolderKeyboardShortcuts"
 import { useFolderUpload } from "../hooks/useFolderUpload";
 import { useFolderBreadcrumbs } from "../hooks/useFolderBreadcrumbs";
 import { FiFolder } from "react-icons/fi";
+
+const trashTypedConfirmationItemLimit = 1000;
 
 export function FolderView() {
   const router = useRouter();
@@ -62,6 +65,8 @@ export function FolderView() {
   const [moveItem, setMoveItem] = useState<LibraryItem | null>(null);
   const [targetFolderId, setTargetFolderId] = useState<string | null>(null);
   const [permanentItem, setPermanentItem] = useState<LibraryItem | null>(null);
+  const [emptyTrashConfirmOpen, setEmptyTrashConfirmOpen] = useState(false);
+  const [confirmationText, setConfirmationText] = useState("");
   const [inlineFolder, setInlineFolder] = useState<{ id: string; name: string } | null>(null);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
 
@@ -81,6 +86,7 @@ export function FolderView() {
   const { data: foldersData } = useFolders();
   const { data: contentsData, isLoading } = useFolderContents(viewTrash ? null : currentFolderID);
   const { data: trashData } = useTrashItems();
+  const trashItemCountQuery = useTrashItemCount();
 
   const createFolderMut = useCreateFolder();
   const updateFolderMut = useUpdateFolder();
@@ -103,6 +109,7 @@ export function FolderView() {
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
     );
   }, [rawItems]);
+  const trashItemCount = trashItemCountQuery.data ?? 0;
 
   const uploadHook = useFolderUpload(currentFolderID);
 
@@ -190,6 +197,7 @@ export function FolderView() {
         showToast(`Moved ${selectedItems.length} item(s) to Trash.`);
         setSelectedIDs(new Set());
       },
+      onError: (error) => showErrorToast(error.message || "Couldn't move selected items to Trash."),
     });
   };
 
@@ -409,7 +417,7 @@ export function FolderView() {
           onNavigate={(folderId) => navigateToFolder(folderId)}
           onOpenUpload={() => uploadHook.openUploadModal()}
           onOpenCreateFolder={handleStartInlineFolder}
-          onEmptyTrash={() => emptyTrashMut.mutate()}
+          onEmptyTrash={() => setEmptyTrashConfirmOpen(true)}
           onDropItem={handleDropOnBreadcrumb}
         />
 
@@ -507,7 +515,14 @@ export function FolderView() {
                           viewTrash={viewTrash}
                           folders={foldersData}
                           onRestore={(itm) =>
-                            restoreItemMut.mutate({ item_id: itm.id, item_type: itm.type })
+                            restoreItemMut.mutate(
+                              { item_id: itm.id, item_type: itm.type },
+                              {
+                                onSuccess: () => showToast(`Restored "${itm.name}"`),
+                                onError: (error) =>
+                                  showErrorToast(error.message || "Couldn't restore this item."),
+                              },
+                            )
                           }
                           onPermanentDelete={(itm) => setPermanentItem(itm)}
                           onStartRename={(itm) => {
@@ -516,12 +531,26 @@ export function FolderView() {
                           }}
                           onDeleteFolder={(itm) => {
                             if (itm.type === "folder") {
-                              deleteFolderMut.mutate({ id: itm.id });
+                              deleteFolderMut.mutate(
+                                { id: itm.id },
+                                {
+                                  onSuccess: () => showToast(`Moved "${itm.name}" to Trash`),
+                                  onError: (error) =>
+                                    showErrorToast(error.message || "Couldn't move item to Trash."),
+                                },
+                              );
                             }
                           }}
                           onDeleteVideo={() => {
                             const videoId = item.video?.id ?? item.id;
-                            deleteFolderMut.mutate({ id: videoId, itemType: "video" });
+                            deleteFolderMut.mutate(
+                              { id: videoId, itemType: "video" },
+                              {
+                                onSuccess: () => showToast(`Moved "${item.name}" to Trash`),
+                                onError: (error) =>
+                                  showErrorToast(error.message || "Couldn't move item to Trash."),
+                              },
+                            );
                           }}
                           onMoveTo={handleMoveItemTo}
                           onOpenMoveModal={(itm) => {
@@ -630,7 +659,10 @@ export function FolderView() {
         </Modal>
         <Modal
           opened={Boolean(permanentItem)}
-          onClose={() => setPermanentItem(null)}
+          onClose={() => {
+            setPermanentItem(null);
+            setConfirmationText("");
+          }}
           title="Delete Permanently"
           centered
         >
@@ -638,21 +670,107 @@ export function FolderView() {
             <Text size="sm">
               Permanently delete &quot;{permanentItem?.name}&quot;? This cannot be undone.
             </Text>
+            {(permanentItem?.trashDetails?.itemCount ?? 0) > trashTypedConfirmationItemLimit && (
+              <TextInput
+                label='Type "DELETE" to confirm'
+                value={confirmationText}
+                onChange={(event) => setConfirmationText(event.currentTarget.value)}
+              />
+            )}
             <Group justify="flex-end">
-              <Button variant="default" onClick={() => setPermanentItem(null)}>
+              <Button
+                variant="default"
+                onClick={() => {
+                  setPermanentItem(null);
+                  setConfirmationText("");
+                }}
+              >
                 Cancel
               </Button>
               <Button
                 color="red"
                 loading={permanentDeleteMut.isPending}
+                disabled={
+                  (permanentItem?.trashDetails?.itemCount ?? 0) > trashTypedConfirmationItemLimit &&
+                  confirmationText !== "DELETE"
+                }
                 onClick={() => {
                   if (!permanentItem?.trashBatchId) return;
-                  permanentDeleteMut.mutate(permanentItem.trashBatchId, {
-                    onSuccess: () => setPermanentItem(null),
-                  });
+                  permanentDeleteMut.mutate(
+                    {
+                      batchId: permanentItem.trashBatchId,
+                      confirmationText,
+                    },
+                    {
+                      onSuccess: () => {
+                        setPermanentItem(null);
+                        setConfirmationText("");
+                        showToast("Trash item permanently deleted");
+                      },
+                      onError: (error) =>
+                        showErrorToast(error.message || "Couldn't permanently delete this batch."),
+                    },
+                  );
                 }}
               >
                 Delete Permanently
+              </Button>
+            </Group>
+          </Stack>
+        </Modal>
+        <Modal
+          opened={emptyTrashConfirmOpen}
+          onClose={() => {
+            setEmptyTrashConfirmOpen(false);
+            setConfirmationText("");
+          }}
+          title="Empty Trash"
+          centered
+        >
+          <Stack gap="md">
+            <Text size="sm">Permanently delete all items in Trash? This cannot be undone.</Text>
+            {trashItemCountQuery.isError && (
+              <Text size="sm" c="red">
+                Couldn&apos;t confirm the Trash size. Try refreshing before emptying it.
+              </Text>
+            )}
+            {trashItemCount > trashTypedConfirmationItemLimit && (
+              <TextInput
+                label='Type "DELETE" to confirm'
+                value={confirmationText}
+                onChange={(event) => setConfirmationText(event.currentTarget.value)}
+              />
+            )}
+            <Group justify="flex-end">
+              <Button
+                variant="default"
+                onClick={() => {
+                  setEmptyTrashConfirmOpen(false);
+                  setConfirmationText("");
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                color="red"
+                loading={emptyTrashMut.isPending}
+                disabled={
+                  !trashItemCountQuery.isSuccess ||
+                  (trashItemCount > trashTypedConfirmationItemLimit &&
+                    confirmationText !== "DELETE")
+                }
+                onClick={() => {
+                  emptyTrashMut.mutate(confirmationText, {
+                    onSuccess: () => {
+                      setEmptyTrashConfirmOpen(false);
+                      setConfirmationText("");
+                      showToast("Trash emptied");
+                    },
+                    onError: (error) => showErrorToast(error.message || "Couldn't empty Trash."),
+                  });
+                }}
+              >
+                Empty Trash
               </Button>
             </Group>
           </Stack>

@@ -4,6 +4,7 @@ import { Box, Image, Menu, Stack, Text, TextInput } from "@mantine/core";
 import { FiFolder, FiVideo } from "react-icons/fi";
 import { LibraryItem } from "../api/folders";
 import { getVideoThumbnailUrl } from "@/features/videos/api/videos";
+import { getTrashDaysRemaining } from "../utils/trash";
 
 interface LibraryItemTileProps {
   item: LibraryItem;
@@ -160,6 +161,19 @@ export function LibraryItemTile({
               >
                 {item.name}
               </Text>
+            )}
+            {item.trashDetails && (
+              <Stack gap={2} w="100%">
+                <Text size="xs" c="dimmed" ta="center" lineClamp={2}>
+                  Original path: {item.trashDetails.originalPath}
+                </Text>
+                <Text size="xs" c="dimmed" ta="center">
+                  {item.trashDetails.itemCount}{" "}
+                  {item.trashDetails.itemCount === 1 ? "item" : "items"} · Deleted{" "}
+                  {new Date(item.trashDetails.deletedAt).toLocaleDateString()} ·{" "}
+                  {getTrashDaysRemaining(item.trashDetails.purgeAfter)} days left
+                </Text>
+              </Stack>
             )}
           </Stack>
         </Box>

@@ -25,8 +25,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// newHTTPHandler wires the feature packages together. The returned processor must be started by the caller.
-func newHTTPHandler(db *pgxpool.Pool, cfg config.Config) (http.Handler, *videos.Processor, error) {
+// newHTTPHandler wires the feature packages together. Returned workers must be started by the caller.
+func newHTTPHandler(db *pgxpool.Pool, cfg config.Config) (http.Handler, *videos.Processor, func(context.Context), error) {
 	videoStore, err := storage.NewR2Storage(storage.R2Config{
 		AccountID:       cfg.R2AccountID,
 		AccessKeyID:     cfg.R2AccessKeyID,
@@ -35,7 +35,7 @@ func newHTTPHandler(db *pgxpool.Pool, cfg config.Config) (http.Handler, *videos.
 		Endpoint:        cfg.R2Endpoint,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("initialize video storage: %w", err)
+		return nil, nil, nil, fmt.Errorf("initialize video storage: %w", err)
 	}
 
 	healthH := health.NewHandler(db)
@@ -116,9 +116,12 @@ func newHTTPHandler(db *pgxpool.Pool, cfg config.Config) (http.Handler, *videos.
 	mux.Handle("DELETE /api/library/trash", protected(foldersH.HandleEmptyTrash))
 	mux.Handle("DELETE /api/folders/items/{id}", protected(foldersH.HandleTrash))
 	mux.Handle("GET /api/folders/trash", protected(foldersH.HandleListTrash))
-	mux.Handle("GET /api/library/trash", protected(foldersH.HandleListTrash))
+	mux.Handle("GET /api/library/trash", protected(foldersH.HandleLibraryTrash))
 
-	return logging.Middleware(middleware.CORSMiddleware(mux)), videoProcessor, nil
+	startTrashJanitor := func(ctx context.Context) {
+		folders.StartTrashJanitor(ctx, foldersRepo, videoStore)
+	}
+	return logging.Middleware(middleware.CORSMiddleware(mux)), videoProcessor, startTrashJanitor, nil
 }
 
 func main() {
@@ -143,13 +146,14 @@ func main() {
 	appContext, stopApp := context.WithCancel(context.Background())
 	defer stopApp()
 
-	handler, videoProcessor, err := newHTTPHandler(db, cfg)
+	handler, videoProcessor, startTrashJanitor, err := newHTTPHandler(db, cfg)
 	if err != nil {
 		slog.Error("Failed to build HTTP handler", "error", err)
 		flushLogs()
 		os.Exit(1)
 	}
 	videoProcessor.Start(appContext)
+	startTrashJanitor(appContext)
 
 	// Define our HTTP server with robust, production-ready timeouts
 	server := &http.Server{

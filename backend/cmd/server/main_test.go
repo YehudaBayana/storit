@@ -9,7 +9,7 @@ import (
 )
 
 func TestHTTPHandlerRegistersAPIEndpoints(t *testing.T) {
-	handler, _, err := newHTTPHandler(nil, config.Config{R2AccountID: "account", R2AccessKeyID: "key", R2SecretAccessKey: "secret", R2Bucket: "bucket", MaxUploadBytes: 1 << 20})
+	handler, _, _, err := newHTTPHandler(nil, config.Config{R2AccountID: "account", R2AccessKeyID: "key", R2SecretAccessKey: "secret", R2Bucket: "bucket", MaxUploadBytes: 1 << 20})
 	if err != nil {
 		t.Fatalf("newHTTPHandler() error = %v", err)
 	}
@@ -29,6 +29,7 @@ func TestHTTPHandlerRegistersAPIEndpoints(t *testing.T) {
 		{name: "current user", method: http.MethodGet, target: "/api/auth/me", wantStatus: http.StatusUnauthorized},
 		{name: "liked videos", method: http.MethodGet, target: "/api/liked", wantStatus: http.StatusUnauthorized},
 		{name: "add liked video", method: http.MethodPost, target: "/api/liked", wantStatus: http.StatusUnauthorized},
+		{name: "library trash", method: http.MethodGet, target: "/api/library/trash", wantStatus: http.StatusUnauthorized},
 		{name: "list videos", method: http.MethodGet, target: "/api/videos", wantStatus: http.StatusUnauthorized},
 		{name: "init upload", method: http.MethodPost, target: "/api/videos/uploads", wantStatus: http.StatusUnauthorized},
 		{name: "get video", method: http.MethodGet, target: "/api/videos/123e4567-e89b-12d3-a456-426614174000", wantStatus: http.StatusUnauthorized},

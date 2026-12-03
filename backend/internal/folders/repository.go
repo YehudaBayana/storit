@@ -980,94 +980,165 @@ func (r *Repository) MoveFolder(
 }
 
 func (r *Repository) TrashItem(ctx context.Context, ownerID uuid.UUID, itemID uuid.UUID, itemType string) error {
+	if itemType == "video" {
+		itemType = "media"
+	}
+	if itemType != "folder" && itemType != "media" {
+		return ErrInvalidInput
+	}
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 
-	now := time.Now()
-	batchID := uuid.New()
+	if _, err := r.trashItemInTransaction(ctx, tx, ownerID, itemID, itemType); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
+func (r *Repository) trashItemInTransaction(
+	ctx context.Context,
+	tx pgx.Tx,
+	ownerID, itemID uuid.UUID,
+	itemType string,
+) (BatchTrashResult, error) {
+	now := time.Now().UTC()
+	batchID := uuid.New()
 	var originalParent *uuid.UUID
-	var rootName string
+	var itemName string
 	itemCount := 1
 
-	if itemType == "folder" {
+	switch itemType {
+	case "folder":
 		var isRoot bool
-		err = tx.QueryRow(ctx, `SELECT parent_id, is_root, name FROM folders WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`, itemID, ownerID).Scan(&originalParent, &isRoot, &rootName)
+		err := tx.QueryRow(ctx, `
+			SELECT parent_id, is_root, name
+			FROM folders
+			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
+			FOR UPDATE`, itemID, ownerID).Scan(&originalParent, &isRoot, &itemName)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+			return BatchTrashResult{}, ErrNotFound
 		}
 		if err != nil {
-			return err
+			return BatchTrashResult{}, err
 		}
 		if isRoot {
-			return ErrInvalidInput // Cannot trash root folder
+			return BatchTrashResult{}, ErrInvalidInput
 		}
-
-		// Mark the entire folder subtree as trashed with one batch ID.
-		_, err = tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			WITH RECURSIVE subtree AS (
-				SELECT id, parent_id, name
-				FROM folders
-				WHERE id = $1 AND owner_id = $2
+				SELECT id FROM folders
+				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
 				UNION ALL
-				SELECT child.id, child.parent_id, child.name
+				SELECT child.id
 				FROM folders child
 				JOIN subtree parent ON child.parent_id = parent.id
 				WHERE child.owner_id = $2 AND child.trashed_at IS NULL
 			)
 			UPDATE folders
 			SET trashed_at = $3, deleted_batch_id = $4,
-			    original_parent_id = folders.parent_id, original_name = folders.name,
-			    updated_at = now()
-			FROM subtree
-			WHERE folders.id = subtree.id AND folders.owner_id = $2`,
-			itemID, ownerID, now, batchID)
-		if err != nil {
-			return err
+			    original_parent_id = parent_id, original_name = name,
+			    version = version + 1, updated_at = $3
+			WHERE owner_id = $2 AND id IN (SELECT id FROM subtree)`,
+			itemID, ownerID, now, batchID); err != nil {
+			return BatchTrashResult{}, err
 		}
-	} else {
-		err = tx.QueryRow(ctx, `SELECT folder_id, title FROM video WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`, itemID, ownerID).Scan(&originalParent, &rootName)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-
-		_, err = tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			UPDATE video
-			SET trashed_at = $3, deleted_batch_id = $4, original_folder_id = folder_id, updated_at = now()
-			WHERE id = $1 AND owner_id = $2`, itemID, ownerID, now, batchID)
-		if err != nil {
-			return err
+			SET trashed_at = $3, deleted_batch_id = $4,
+			    original_folder_id = folder_id, version = version + 1, updated_at = $3
+			WHERE owner_id = $2 AND trashed_at IS NULL
+			  AND folder_id IN (
+				WITH RECURSIVE subtree AS (
+					SELECT id FROM folders WHERE id = $1 AND owner_id = $2
+					UNION ALL
+					SELECT child.id FROM folders child
+					JOIN subtree parent ON child.parent_id = parent.id
+					WHERE child.owner_id = $2 AND child.deleted_batch_id = $4
+				)
+				SELECT id FROM subtree
+			  )`, itemID, ownerID, now, batchID); err != nil {
+			return BatchTrashResult{}, err
 		}
-	}
-
-	if itemType == "folder" {
 		if err := tx.QueryRow(ctx, `
-			SELECT
-				(SELECT COUNT(*) FROM folders WHERE deleted_batch_id = $1 AND owner_id = $2)
-				+ (SELECT COUNT(*) FROM video WHERE deleted_batch_id = $1 AND owner_id = $2)`,
+			SELECT (SELECT COUNT(*) FROM folders WHERE deleted_batch_id = $1 AND owner_id = $2)
+			     + (SELECT COUNT(*) FROM video WHERE deleted_batch_id = $1 AND owner_id = $2)`,
 			batchID, ownerID).Scan(&itemCount); err != nil {
-			return err
+			return BatchTrashResult{}, err
 		}
+	case "media":
+		err := tx.QueryRow(ctx, `
+			SELECT folder_id, title FROM video
+			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
+			FOR UPDATE`, itemID, ownerID).Scan(&originalParent, &itemName)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return BatchTrashResult{}, ErrNotFound
+		}
+		if err != nil {
+			return BatchTrashResult{}, err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE video
+			SET trashed_at = $3, deleted_batch_id = $4,
+			    original_folder_id = folder_id, version = version + 1, updated_at = $3
+			WHERE id = $1 AND owner_id = $2`, itemID, ownerID, now, batchID); err != nil {
+			return BatchTrashResult{}, err
+		}
+	default:
+		return BatchTrashResult{}, ErrInvalidInput
 	}
 
-	// Create trash batch record
-	_, err = tx.Exec(ctx, `
-		INSERT INTO trash_batches (id, owner_id, root_item_type, root_item_id, original_parent_id, original_path_snapshot, item_count, deleted_at, purge_after, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active')`,
-		batchID, ownerID, itemType, itemID, originalParent, rootName, itemCount, now,
-		now.Add(time.Duration(r.limits.TrashRetentionDays)*time.Duration(config.HoursPerDay)*time.Hour),
-	)
+	pathSnapshot, err := r.trashPathSnapshot(ctx, tx, ownerID, originalParent, itemName)
 	if err != nil {
-		return err
+		return BatchTrashResult{}, err
 	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO trash_batches (
+			id, owner_id, root_item_type, root_item_id, original_parent_id,
+			original_path_snapshot, item_count, deleted_at, purge_after, status
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active')`,
+		batchID, ownerID, itemType, itemID, originalParent, pathSnapshot, itemCount,
+		now, now.Add(time.Duration(r.limits.TrashRetentionDays)*config.HoursPerDay*time.Hour))
+	if err != nil {
+		return BatchTrashResult{}, err
+	}
+	return BatchTrashResult{BatchID: batchID, ItemCount: itemCount}, nil
+}
 
-	return tx.Commit(ctx)
+func (r *Repository) trashPathSnapshot(
+	ctx context.Context,
+	tx pgx.Tx,
+	ownerID uuid.UUID,
+	parentID *uuid.UUID,
+	itemName string,
+) (string, error) {
+	if parentID == nil {
+		return itemName, nil
+	}
+	var parentPath string
+	err := tx.QueryRow(ctx, `
+		WITH RECURSIVE ancestors AS (
+			SELECT id, parent_id, name, depth
+			FROM folders
+			WHERE id = $1 AND owner_id = $2
+			UNION ALL
+			SELECT parent.id, parent.parent_id, parent.name, parent.depth
+			FROM folders parent
+			JOIN ancestors child ON child.parent_id = parent.id
+			WHERE parent.owner_id = $2
+		)
+		SELECT string_agg(name, ' / ' ORDER BY depth)
+		FROM ancestors`, *parentID, ownerID).Scan(&parentPath)
+	if err != nil {
+		return "", fmt.Errorf("build trash path snapshot: %w", err)
+	}
+	if parentPath == "" {
+		return itemName, nil
+	}
+	return parentPath + " / " + itemName, nil
 }
 
 func (r *Repository) ListTrash(ctx context.Context, ownerID uuid.UUID) ([]LibraryItem, error) {
@@ -1097,6 +1168,82 @@ func (r *Repository) ListTrash(ctx context.Context, ownerID uuid.UUID) ([]Librar
 	return items, nil
 }
 
+func (r *Repository) ListTrashPage(
+	ctx context.Context,
+	ownerID uuid.UUID,
+	limit int,
+	cursor *trashCursor,
+) ([]TrashEntry, string, int, int, error) {
+	if limit < config.MinimumFolderContentsPageSize || limit > r.limits.MaxContentsPageSize {
+		return nil, "", 0, 0, ErrInvalidInput
+	}
+	var cursorDeletedAt *time.Time
+	var cursorBatchID *uuid.UUID
+	if cursor != nil {
+		cursorDeletedAt = &cursor.deletedAt
+		cursorBatchID = &cursor.batchID
+	}
+	var total int
+	var totalItemCount int
+	if err := r.db.QueryRow(ctx, `
+		SELECT COUNT(*), COALESCE(SUM(item_count), 0)
+		FROM trash_batches
+		WHERE owner_id = $1 AND status = 'active'`, ownerID).Scan(&total, &totalItemCount); err != nil {
+		return nil, "", 0, 0, fmt.Errorf("count active trash batches: %w", err)
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT id, root_item_id, root_item_type,
+		       COALESCE((
+			       SELECT folder.name FROM folders folder
+			       WHERE folder.id = trash_batches.root_item_id AND folder.owner_id = trash_batches.owner_id
+		       ), (
+			       SELECT video.title FROM video
+			       WHERE video.id = trash_batches.root_item_id AND video.owner_id = trash_batches.owner_id
+		       ), ''),
+		       COALESCE(original_path_snapshot, ''),
+		       original_parent_id, item_count, deleted_at, purge_after
+		FROM trash_batches
+		WHERE owner_id = $1 AND status = 'active'
+		  AND ($2::timestamptz IS NULL OR (deleted_at, id) < ($2, $3))
+		ORDER BY deleted_at DESC, id DESC
+		LIMIT $4`, ownerID, cursorDeletedAt, cursorBatchID, limit+1)
+	if err != nil {
+		return nil, "", 0, 0, fmt.Errorf("list trash batches: %w", err)
+	}
+	defer rows.Close()
+	entries := make([]TrashEntry, 0, limit+1)
+	for rows.Next() {
+		var entry TrashEntry
+		if err := rows.Scan(
+			&entry.BatchID,
+			&entry.ItemID,
+			&entry.ItemType,
+			&entry.Name,
+			&entry.OriginalPath,
+			&entry.OriginalParentID,
+			&entry.ItemCount,
+			&entry.DeletedAt,
+			&entry.PurgeAfter,
+		); err != nil {
+			return nil, "", 0, 0, fmt.Errorf("scan trash batch: %w", err)
+		}
+		entries = append(entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", 0, 0, fmt.Errorf("iterate trash batches: %w", err)
+	}
+	nextCursor := ""
+	if len(entries) > limit {
+		lastEntry := entries[limit-1]
+		entries = entries[:limit]
+		nextCursor = encodeTrashCursor(trashCursor{
+			deletedAt: lastEntry.DeletedAt,
+			batchID:   lastEntry.BatchID,
+		})
+	}
+	return entries, nextCursor, total, totalItemCount, nil
+}
+
 func (r *Repository) FindActiveBatch(ctx context.Context, ownerID, itemID uuid.UUID, itemType string) (uuid.UUID, error) {
 	var batchID uuid.UUID
 	if itemType == "video" {
@@ -1118,6 +1265,10 @@ func (r *Repository) FindActiveBatch(ctx context.Context, ownerID, itemID uuid.U
 }
 
 func (r *Repository) RestoreBatch(ctx context.Context, ownerID, batchID uuid.UUID) error {
+	root, err := r.GetOrCreateRoot(ctx, ownerID)
+	if err != nil {
+		return fmt.Errorf("get restore fallback root: %w", err)
+	}
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -1130,7 +1281,8 @@ func (r *Repository) RestoreBatch(ctx context.Context, ownerID, batchID uuid.UUI
 	err = tx.QueryRow(ctx, `
 		SELECT root_item_type, root_item_id, original_parent_id
 		FROM trash_batches
-		WHERE id = $1 AND owner_id = $2 AND status = 'active'`,
+		WHERE id = $1 AND owner_id = $2 AND status = 'active'
+		FOR UPDATE`,
 		batchID, ownerID).Scan(&rootItemType, &rootItemID, &originalParent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -1154,21 +1306,82 @@ func (r *Repository) RestoreBatch(ctx context.Context, ownerID, batchID uuid.UUI
 		}
 	}
 	if restoreParent == nil {
-		root, err := r.GetOrCreateRoot(ctx, ownerID)
-		if err != nil {
-			return err
-		}
 		restoreParent = &root.ID
 	}
 
 	if rootItemType == "folder" {
-		_, err = tx.Exec(ctx, `
+		var originalName string
+		if err := tx.QueryRow(ctx, `
+			SELECT name FROM folders
+			WHERE id = $1 AND owner_id = $2 AND deleted_batch_id = $3
+			FOR UPDATE`, rootItemID, ownerID, batchID).Scan(&originalName); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		var parentDepth int
+		if err := tx.QueryRow(ctx, `
+			SELECT depth FROM folders
+			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
+			FOR UPDATE`, *restoreParent, ownerID).Scan(&parentDepth); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		var deepestDistance int
+		var restoredFolderCount int
+		if err := tx.QueryRow(ctx, `
 			WITH RECURSIVE subtree AS (
-				SELECT id, parent_id, depth, 0 AS distance
+				SELECT id, 0 AS distance
 				FROM folders
 				WHERE id = $1 AND owner_id = $2 AND deleted_batch_id = $3
 				UNION ALL
-				SELECT child.id, child.parent_id, child.depth, subtree.distance + 1
+				SELECT child.id, subtree.distance + 1
+				FROM folders child
+				JOIN subtree ON child.parent_id = subtree.id
+				WHERE child.owner_id = $2 AND child.deleted_batch_id = $3
+			)
+			SELECT COALESCE(MAX(distance), 0), COUNT(*) FROM subtree`,
+			rootItemID, ownerID, batchID).Scan(&deepestDistance, &restoredFolderCount); err != nil {
+			return err
+		}
+		if parentDepth+1+deepestDistance > r.limits.MaxDepth {
+			return ErrDepthExceeded
+		}
+		var activeFolderCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT COUNT(*) FROM folders
+			WHERE owner_id = $1 AND is_root = false AND trashed_at IS NULL`,
+			ownerID).Scan(&activeFolderCount); err != nil {
+			return err
+		}
+		if activeFolderCount+restoredFolderCount > r.limits.MaxFoldersPerUser {
+			return ErrFolderCountExceeded
+		}
+		var targetItemCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT (SELECT COUNT(*) FROM folders WHERE owner_id = $1 AND parent_id = $2 AND trashed_at IS NULL)
+			     + (SELECT COUNT(*) FROM video WHERE owner_id = $1 AND folder_id = $2 AND trashed_at IS NULL)`,
+			ownerID, *restoreParent).Scan(&targetItemCount); err != nil {
+			return err
+		}
+		if targetItemCount >= r.limits.MaxItemsPerFolder {
+			return ErrItemsLimitExceeded
+		}
+		restoredName, err := r.nextAvailableName(ctx, tx, ownerID, *restoreParent, originalName)
+		if err != nil {
+			return err
+		}
+		normalizedName := NormalizeName(restoredName)
+		_, err = tx.Exec(ctx, `
+			WITH RECURSIVE subtree AS (
+				SELECT id, 0 AS distance
+				FROM folders
+				WHERE id = $1 AND owner_id = $2 AND deleted_batch_id = $3
+				UNION ALL
+				SELECT child.id, subtree.distance + 1
 				FROM folders child
 				JOIN subtree ON child.parent_id = subtree.id
 				WHERE child.owner_id = $2 AND child.deleted_batch_id = $3
@@ -1177,22 +1390,37 @@ func (r *Repository) RestoreBatch(ctx context.Context, ownerID, batchID uuid.UUI
 			SET trashed_at = NULL, deleted_batch_id = NULL,
 			    original_parent_id = NULL, original_name = NULL,
 			    parent_id = CASE WHEN folders.id = $1 THEN $4 ELSE folders.parent_id END,
-			    updated_at = now()
+			    depth = $5 + subtree.distance,
+			    name = CASE WHEN folders.id = $1 THEN $6 ELSE folders.name END,
+			    name_normalized = CASE WHEN folders.id = $1 THEN $7 ELSE folders.name_normalized END,
+			    version = folders.version + 1, updated_at = now()
 			FROM subtree
-			WHERE folders.id = subtree.id`, rootItemID, ownerID, batchID, restoreParent)
+			WHERE folders.id = subtree.id`,
+			rootItemID, ownerID, batchID, restoreParent, parentDepth+1, restoredName, normalizedName)
 		if err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
 			UPDATE video
 			SET trashed_at = NULL, deleted_batch_id = NULL,
-			    original_folder_id = NULL, updated_at = now()
+			    original_folder_id = NULL, version = version + 1, updated_at = now()
 			WHERE deleted_batch_id = $1 AND owner_id = $2`, batchID, ownerID)
 	} else {
+		var targetItemCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT (SELECT COUNT(*) FROM folders WHERE owner_id = $1 AND parent_id = $2 AND trashed_at IS NULL)
+			     + (SELECT COUNT(*) FROM video WHERE owner_id = $1 AND folder_id = $2 AND trashed_at IS NULL)`,
+			ownerID, *restoreParent).Scan(&targetItemCount); err != nil {
+			return err
+		}
+		if targetItemCount >= r.limits.MaxItemsPerFolder {
+			return ErrItemsLimitExceeded
+		}
 		_, err = tx.Exec(ctx, `
 			UPDATE video
 			SET trashed_at = NULL, deleted_batch_id = NULL,
-			    folder_id = $3, original_folder_id = NULL, updated_at = now()
+			    folder_id = $3, original_folder_id = NULL,
+			    version = version + 1, updated_at = now()
 			WHERE id = $1 AND owner_id = $2 AND deleted_batch_id = $4`,
 			rootItemID, ownerID, restoreParent, batchID)
 	}
@@ -1458,115 +1686,78 @@ func (r *Repository) BatchMove(
 	return tx.Commit(ctx)
 }
 
-func (r *Repository) BatchTrash(ctx context.Context, ownerID uuid.UUID, items []BatchItem) error {
+func (r *Repository) BatchTrash(ctx context.Context, ownerID uuid.UUID, items []BatchItem) ([]BatchTrashResult, error) {
+	if len(items) == 0 || len(items) > r.limits.MaxBatchSize {
+		return nil, ErrInvalidInput
+	}
+	seenItems := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		if item.ID == uuid.Nil || (item.Type != "folder" && item.Type != "media") || item.Version < 0 {
+			return nil, ErrInvalidInput
+		}
+		itemKey := item.Type + ":" + item.ID.String()
+		if _, exists := seenItems[itemKey]; exists {
+			return nil, ErrInvalidInput
+		}
+		seenItems[itemKey] = struct{}{}
+	}
+
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
 	for _, item := range items {
 		if item.Type == "folder" {
 			var isRoot bool
+			var version int
 			err := tx.QueryRow(ctx, `
-				SELECT is_root FROM folders
+				SELECT is_root, version FROM folders
 				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-				item.ID, ownerID).Scan(&isRoot)
+				item.ID, ownerID).Scan(&isRoot, &version)
 			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrNotFound
+				return nil, ErrNotFound
 			}
 			if err != nil {
-				return err
+				return nil, err
+			}
+			if item.Version != 0 && item.Version != version {
+				return nil, ErrConflict
 			}
 			if isRoot {
-				return ErrInvalidInput
+				return nil, ErrInvalidInput
 			}
 		} else {
-			var exists bool
+			var version int
 			err := tx.QueryRow(ctx, `
-				SELECT EXISTS (
-					SELECT 1 FROM video
-					WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
-				)`, item.ID, ownerID).Scan(&exists)
+				SELECT version FROM video
+				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
+				FOR UPDATE`, item.ID, ownerID).Scan(&version)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrNotFound
+			}
 			if err != nil {
-				return err
+				return nil, err
 			}
-			if !exists {
-				return ErrNotFound
+			if item.Version != 0 && item.Version != version {
+				return nil, ErrConflict
 			}
 		}
 	}
 
+	results := make([]BatchTrashResult, 0, len(items))
 	for _, item := range items {
-		if err := r.trashItemInTransaction(ctx, tx, ownerID, item.ID, item.Type); err != nil {
-			return err
+		result, err := r.trashItemInTransaction(ctx, tx, ownerID, item.ID, item.Type)
+		if err != nil {
+			return nil, err
 		}
+		results = append(results, result)
 	}
-	return tx.Commit(ctx)
-}
-
-func (r *Repository) trashItemInTransaction(ctx context.Context, tx pgx.Tx, ownerID, itemID uuid.UUID, itemType string) error {
-	now := time.Now()
-	batchID := uuid.New()
-	var originalParent *uuid.UUID
-	var rootName string
-	itemCount := 1
-
-	if itemType == "folder" {
-		if err := tx.QueryRow(ctx, `
-			SELECT parent_id, name FROM folders
-			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-			itemID, ownerID).Scan(&originalParent, &rootName); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			WITH RECURSIVE subtree AS (
-				SELECT id FROM folders WHERE id = $1 AND owner_id = $2
-				UNION ALL
-				SELECT child.id FROM folders child
-				JOIN subtree parent ON child.parent_id = parent.id
-				WHERE child.owner_id = $2 AND child.trashed_at IS NULL
-			)
-			UPDATE folders
-			SET trashed_at = $3, deleted_batch_id = $4,
-			    original_parent_id = parent_id, original_name = name, updated_at = now()
-			FROM subtree
-			WHERE folders.id = subtree.id`,
-			itemID, ownerID, now, batchID); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, `
-			SELECT
-				(SELECT COUNT(*) FROM folders WHERE deleted_batch_id = $1 AND owner_id = $2)
-				+ (SELECT COUNT(*) FROM video WHERE deleted_batch_id = $1 AND owner_id = $2)`,
-			batchID, ownerID).Scan(&itemCount); err != nil {
-			return err
-		}
-	} else {
-		if err := tx.QueryRow(ctx, `
-			SELECT folder_id, title FROM video
-			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-			itemID, ownerID).Scan(&originalParent, &rootName); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE video
-			SET trashed_at = $3, deleted_batch_id = $4,
-			    original_folder_id = folder_id, updated_at = now()
-			WHERE id = $1 AND owner_id = $2`,
-			itemID, ownerID, now, batchID); err != nil {
-			return err
-		}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
 	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO trash_batches (
-			id, owner_id, root_item_type, root_item_id, original_parent_id,
-			original_path_snapshot, item_count, deleted_at, purge_after, status
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active')`,
-		batchID, ownerID, itemType, itemID, originalParent, rootName,
-		itemCount, now, now.Add(time.Duration(r.limits.TrashRetentionDays)*time.Duration(config.HoursPerDay)*time.Hour))
-	return err
+	return results, nil
 }
 
 func (r *Repository) GetPurgeVideoKeys(ctx context.Context, ownerID uuid.UUID, batchID *uuid.UUID) ([]string, error) {
@@ -1603,6 +1794,90 @@ func (r *Repository) GetPurgeVideoKeys(ctx context.Context, ownerID uuid.UUID, b
 	return keys, rows.Err()
 }
 
+func (r *Repository) CountActiveTrashItems(ctx context.Context, ownerID uuid.UUID) (int, error) {
+	var itemCount int
+	err := r.db.QueryRow(ctx, `
+		SELECT COALESCE(SUM(item_count), 0)
+		FROM trash_batches
+		WHERE owner_id = $1 AND status = 'active'`, ownerID).Scan(&itemCount)
+	if err != nil {
+		return 0, fmt.Errorf("count active trash items: %w", err)
+	}
+	return itemCount, nil
+}
+
+func (r *Repository) CountActiveTrashBatchItems(ctx context.Context, ownerID, batchID uuid.UUID) (int, error) {
+	var itemCount int
+	err := r.db.QueryRow(ctx, `
+		SELECT item_count
+		FROM trash_batches
+		WHERE id = $1 AND owner_id = $2 AND status = 'active'`,
+		batchID, ownerID).Scan(&itemCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("count active trash batch items: %w", err)
+	}
+	return itemCount, nil
+}
+
+func (r *Repository) ClaimExpiredTrashBatches(ctx context.Context) ([]TrashBatch, error) {
+	rows, err := r.db.Query(ctx, `
+		WITH expired_batches AS (
+			SELECT id FROM trash_batches
+			WHERE status = 'purging' OR (status = 'active' AND purge_after <= now())
+			ORDER BY purge_after, id
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE trash_batches
+		SET status = 'purging'
+		FROM expired_batches
+		WHERE trash_batches.id = expired_batches.id
+		RETURNING trash_batches.id, trash_batches.owner_id`, config.TrashPurgeBatchSize)
+	if err != nil {
+		return nil, fmt.Errorf("claim expired trash batches: %w", err)
+	}
+	defer rows.Close()
+	batches := make([]TrashBatch, 0)
+	for rows.Next() {
+		var batch TrashBatch
+		if err := rows.Scan(&batch.ID, &batch.OwnerID); err != nil {
+			return nil, fmt.Errorf("scan claimed trash batch: %w", err)
+		}
+		batches = append(batches, batch)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate claimed trash batches: %w", err)
+	}
+	return batches, nil
+}
+
+func (r *Repository) ClaimTrashBatchForPurge(ctx context.Context, ownerID, batchID uuid.UUID) error {
+	result, err := r.db.Exec(ctx, `
+		UPDATE trash_batches
+		SET status = 'purging'
+		WHERE id = $1 AND owner_id = $2 AND status = 'active'`, batchID, ownerID)
+	if err != nil {
+		return fmt.Errorf("claim trash batch for purge: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *Repository) ClaimAllTrashForPurge(ctx context.Context, ownerID uuid.UUID) error {
+	if _, err := r.db.Exec(ctx, `
+		UPDATE trash_batches
+		SET status = 'purging'
+		WHERE owner_id = $1 AND status = 'active'`, ownerID); err != nil {
+		return fmt.Errorf("claim trash for purge: %w", err)
+	}
+	return nil
+}
+
 func (r *Repository) PurgeAll(ctx context.Context, ownerID uuid.UUID) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -1612,20 +1887,20 @@ func (r *Repository) PurgeAll(ctx context.Context, ownerID uuid.UUID) error {
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM video
 		WHERE owner_id = $1 AND deleted_batch_id IN (
-			SELECT id FROM trash_batches WHERE owner_id = $1 AND status = 'active'
+			SELECT id FROM trash_batches WHERE owner_id = $1 AND status IN ('active', 'purging')
 		)`, ownerID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM folders
 		WHERE owner_id = $1 AND deleted_batch_id IN (
-			SELECT id FROM trash_batches WHERE owner_id = $1 AND status = 'active'
+			SELECT id FROM trash_batches WHERE owner_id = $1 AND status IN ('active', 'purging')
 		)`, ownerID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE trash_batches SET status = 'purged'
-		WHERE owner_id = $1 AND status = 'active'`, ownerID); err != nil {
+		WHERE owner_id = $1 AND status IN ('active', 'purging')`, ownerID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -1638,33 +1913,28 @@ func (r *Repository) PurgeBatch(ctx context.Context, ownerID, batchID uuid.UUID)
 	}
 	defer tx.Rollback(ctx)
 
-	result, err := tx.Exec(ctx, `DELETE FROM video WHERE deleted_batch_id = $1 AND owner_id = $2`, batchID, ownerID)
-	if err != nil {
-		return err
+	var activeBatchID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM trash_batches
+		WHERE id = $1 AND owner_id = $2 AND status IN ('active', 'purging')
+		FOR UPDATE`, batchID, ownerID).Scan(&activeBatchID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
 	}
-	_, err = tx.Exec(ctx, `DELETE FROM folders WHERE deleted_batch_id = $1 AND owner_id = $2`, batchID, ownerID)
 	if err != nil {
-		return err
+		return fmt.Errorf("lock trash batch for purge: %w", err)
 	}
-	if result.RowsAffected() == 0 {
-		var exists bool
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM folders WHERE deleted_batch_id = $1 AND owner_id = $2
-			)`, batchID, ownerID).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			_, err = tx.Exec(ctx, `UPDATE trash_batches SET status = 'purged' WHERE id = $1 AND owner_id = $2`, batchID, ownerID)
-			if err == nil {
-				return tx.Commit(ctx)
-			}
-			return err
-		}
+	if _, err := tx.Exec(ctx, `DELETE FROM video WHERE deleted_batch_id = $1 AND owner_id = $2`, batchID, ownerID); err != nil {
+		return fmt.Errorf("delete trashed media: %w", err)
 	}
-	_, err = tx.Exec(ctx, `UPDATE trash_batches SET status = 'purged' WHERE id = $1 AND owner_id = $2`, batchID, ownerID)
+	if _, err := tx.Exec(ctx, `DELETE FROM folders WHERE deleted_batch_id = $1 AND owner_id = $2`, batchID, ownerID); err != nil {
+		return fmt.Errorf("delete trashed folders: %w", err)
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE trash_batches SET status = 'purged'
+		WHERE id = $1 AND owner_id = $2 AND status IN ('active', 'purging')`, batchID, ownerID)
 	if err != nil {
-		return err
+		return fmt.Errorf("mark trash batch purged: %w", err)
 	}
 	return tx.Commit(ctx)
 }

@@ -16,6 +16,12 @@ type VideoStatus = "uploading" | "processing" | "ready" | "failed";
 export interface LibraryItem {
   id: string;
   trashBatchId?: string;
+  trashDetails?: {
+    originalPath: string;
+    itemCount: number;
+    deletedAt: string;
+    purgeAfter: string;
+  };
   type: "folder" | "video";
   name: string;
   parent_id?: string | null;
@@ -43,6 +49,26 @@ export interface BackendLibraryItem {
   status?: string;
   created_at: string;
   updated_at: string;
+}
+
+interface BackendTrashPage {
+  data: {
+    batchId: string;
+    itemId: string;
+    itemType: "folder" | "media";
+    name: string;
+    originalParentId?: string | null;
+    originalPath: string;
+    itemCount: number;
+    deletedAt: string;
+    purgeAfter: string;
+  }[];
+  meta: {
+    requestId: string;
+    nextCursor?: string;
+    totalEstimate: number;
+    totalItemCount?: number;
+  };
 }
 
 export function listFolders(options?: RequestOptions) {
@@ -124,28 +150,61 @@ export function moveLibraryItem(input: {
 }
 
 export async function getTrashItems(options?: RequestOptions): Promise<LibraryItem[]> {
-  const rawItems = await apiClient<BackendLibraryItem[]>("/api/library/trash", options);
-  return (rawItems || []).map((item) => {
-    const isFolder = item.item_type === "folder";
-    return {
-      id: item.id,
-      trashBatchId: item.trashBatchId,
-      type: isFolder ? "folder" : "video",
-      name: item.name,
-      parent_id: item.folder_id,
-      version: item.version,
-      created_at: item.created_at,
-      updated_at: item.updated_at,
-      video: !isFolder
-        ? {
-            id: item.id,
-            title: item.name,
-            status: (item.status as VideoStatus) || "ready",
-            size_bytes: 0,
-          }
-        : undefined,
-    };
+  const items: LibraryItem[] = [];
+  let cursor: string | undefined;
+  do {
+    const trashPage = await apiClient<BackendTrashPage>("/api/library/trash", {
+      ...options,
+      params: { ...options?.params, limit: 500, cursor },
+    });
+    items.push(
+      ...trashPage.data.map((item) => {
+        const isFolder = item.itemType === "folder";
+        const type: LibraryItem["type"] = isFolder ? "folder" : "video";
+        const status: VideoStatus = "ready";
+        return {
+          id: item.itemId,
+          trashBatchId: item.batchId,
+          trashDetails: {
+            originalPath: item.originalPath,
+            itemCount: item.itemCount,
+            deletedAt: item.deletedAt,
+            purgeAfter: item.purgeAfter,
+          },
+          type,
+          name: item.name,
+          parent_id: item.originalParentId,
+          version: 1,
+          created_at: item.deletedAt,
+          updated_at: item.deletedAt,
+          video: !isFolder
+            ? {
+                id: item.itemId,
+                title: item.name,
+                status,
+                size_bytes: 0,
+              }
+            : undefined,
+        };
+      }),
+    );
+    cursor = trashPage.meta.nextCursor;
+  } while (cursor);
+  return items;
+}
+
+export async function getTrashBatchCount() {
+  const trashPage = await apiClient<BackendTrashPage>("/api/library/trash", {
+    params: { limit: 1 },
   });
+  return trashPage.meta.totalEstimate;
+}
+
+export async function getTrashItemCount() {
+  const trashPage = await apiClient<BackendTrashPage>("/api/library/trash", {
+    params: { limit: 1 },
+  });
+  return trashPage.meta.totalItemCount ?? 0;
 }
 
 export function restoreLibraryItem(input: { item_id: string; item_type: "folder" | "video" }) {
@@ -159,24 +218,27 @@ export function restoreLibraryItem(input: { item_id: string; item_type: "folder"
   });
 }
 
-export function emptyTrashBin() {
+export function emptyTrashBin(confirmationText = "") {
   return apiClient<void>("/api/library/trash", {
     method: "DELETE",
-    body: JSON.stringify({ confirm: true }),
+    body: JSON.stringify({ confirm: true, confirmationText }),
   });
 }
 
-export function permanentlyDeleteTrashBatch(batchId: string) {
+export function permanentlyDeleteTrashBatch(batchId: string, confirmationText = "") {
   return apiClient<void>(`/api/library/trash/${batchId}`, {
     method: "DELETE",
-    body: JSON.stringify({ confirm: true }),
+    body: JSON.stringify({ confirm: true, confirmationText }),
   });
 }
 
 export function batchTrashItems(
   items: { type: "folder" | "media"; id: string; version?: number }[],
 ) {
-  return apiClient<{ affectedCount: number }>("/api/library/items/batch-trash", {
+  return apiClient<{
+    data: { batchId: string; itemCount: number }[];
+    meta: { requestId: string };
+  }>("/api/library/items/batch-trash", {
     method: "POST",
     body: JSON.stringify({ items }),
   });

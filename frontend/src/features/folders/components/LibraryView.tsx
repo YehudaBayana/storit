@@ -25,6 +25,7 @@ import { useGetCurrentUser } from "@/features/auth/query/useAuth";
 import { toastDurationMs, useToastStore } from "@/store/useToastStore";
 import { LibrarySidebar } from "./LibrarySidebar";
 import { LibraryItemCard } from "./LibraryItemCard";
+import { useBatchTrashItems } from "../query/useFolders";
 import {
   useCreateLibraryFolder,
   useLibraryContents,
@@ -161,6 +162,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const createFolderMutation = useCreateLibraryFolder();
   const renameFolderMutation = useRenameLibraryFolder();
   const moveLibraryItemMutation = useMoveLibraryFolder();
+  const batchTrashMutation = useBatchTrashItems();
   const showSuccessToast = useToastStore((state) => state.success);
   const showErrorToast = useToastStore((state) => state.error);
 
@@ -414,6 +416,16 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     setMoveItem(item);
   }, []);
 
+  const trashLibraryItem = useCallback(
+    (item: LibraryBrowseItem) => {
+      batchTrashMutation.mutate([{ type: item.item_type, id: item.id, version: item.version }], {
+        onSuccess: () => showSuccessToast(`Moved "${item.name}" to Trash`),
+        onError: (error) => showErrorToast(error.message || "Couldn't move item to Trash."),
+      });
+    },
+    [batchTrashMutation, showErrorToast, showSuccessToast],
+  );
+
   const undoMove = useCallback(
     async (entry: MoveUndoEntry) => {
       const currentUndoStack = undoStack.current;
@@ -525,7 +537,17 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         eventTarget instanceof HTMLElement &&
         (eventTarget.isContentEditable ||
           eventTarget.matches("input, textarea, select, [role='textbox']"));
-      if (isEditingText || !(event.metaKey || event.ctrlKey)) return;
+      if (isEditingText) return;
+      if (!event.shiftKey && (event.key === "Delete" || event.key === "Backspace")) {
+        const focusedItem = visibleItemsWithPendingFolder.find(
+          (item) => item.id === focusedItemId && item.id !== "__creating_folder__",
+        );
+        if (!focusedItem) return;
+        event.preventDefault();
+        trashLibraryItem(focusedItem);
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey)) return;
 
       const key = event.key.toLocaleLowerCase();
       if (event.shiftKey && key === "m" && !moveItem && !folderEditor) {
@@ -551,6 +573,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     folderEditor,
     moveItem,
     openMoveDialog,
+    trashLibraryItem,
     undoMove,
     visibleItemsWithPendingFolder,
   ]);
@@ -798,6 +821,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                         setFolderEditor({ kind: "rename", item, error: null });
                       }}
                       onMove={() => openMoveDialog(item)}
+                      onTrash={() => trashLibraryItem(item)}
                     />
                   </Box>
                 );
@@ -854,6 +878,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                         setFolderEditor({ kind: "rename", item, error: null });
                       }}
                       onMove={() => openMoveDialog(item)}
+                      onTrash={() => trashLibraryItem(item)}
                     />
                   </Box>
                 );

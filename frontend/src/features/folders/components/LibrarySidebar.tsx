@@ -1,11 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ActionIcon, Box, Group, Skeleton, Stack, Text, UnstyledButton } from "@mantine/core";
+import {
+  ActionIcon,
+  Badge,
+  Box,
+  Group,
+  Skeleton,
+  Stack,
+  Text,
+  UnstyledButton,
+} from "@mantine/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { FiChevronDown, FiChevronRight, FiFolder, FiRefreshCw, FiTrash2 } from "react-icons/fi";
 import { getFolderTree, type FolderTreeNode } from "../api/libraryBrowse";
 import { libraryBrowseKeys, useLibraryFolderTree } from "../query/useLibraryBrowse";
+import { useTrashBatchCount } from "../query/useFolders";
 
 interface LibrarySidebarProps {
   currentFolderId: string | null;
@@ -22,6 +32,7 @@ export function LibrarySidebar({
 }: LibrarySidebarProps) {
   const queryClient = useQueryClient();
   const treeQuery = useLibraryFolderTree(undefined, 2);
+  const trashCountQuery = useTrashBatchCount();
   const [additionalTreeNodes, setAdditionalTreeNodes] = useState<FolderTreeNode[]>([]);
   const [expandedIds, setExpandedIds] = useState<Set<string> | null>(null);
   const [loadedParents, setLoadedParents] = useState<Set<string>>(new Set());
@@ -232,11 +243,19 @@ export function LibrarySidebar({
       <Box mt="auto" pt="sm">
         <UnstyledButton
           onClick={onOpenTrash}
+          aria-label={`Trash${trashCountQuery.data ? `, ${trashCountQuery.data} batches` : ""}`}
           style={{ width: "100%", borderRadius: 4, padding: "8px 12px", textAlign: "left" }}
         >
-          <Group gap="xs">
-            <FiTrash2 size={15} />
-            <Text size="sm">Trash</Text>
+          <Group gap="xs" justify="space-between">
+            <Group gap="xs">
+              <FiTrash2 size={15} />
+              <Text size="sm">Trash</Text>
+            </Group>
+            {Boolean(trashCountQuery.data) && (
+              <Badge size="sm" variant="light">
+                {trashCountQuery.data}
+              </Badge>
+            )}
           </Group>
         </UnstyledButton>
       </Box>

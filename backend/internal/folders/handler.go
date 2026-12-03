@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -521,6 +522,42 @@ func (h *Handler) HandleListTrash(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, items)
 }
 
+func (h *Handler) HandleLibraryTrash(responseWriter http.ResponseWriter, request *http.Request) {
+	ownerID, ok := auth.UserIDFrom(request.Context())
+	if !ok {
+		httputil.WriteError(responseWriter, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		return
+	}
+	limit := h.limits.ContentsPageSize
+	if limitValue := request.URL.Query().Get("limit"); limitValue != "" {
+		parsedLimit, err := strconv.Atoi(limitValue)
+		if err != nil || parsedLimit < config.MinimumFolderContentsPageSize || parsedLimit > h.limits.MaxContentsPageSize {
+			httputil.WriteError(responseWriter, http.StatusBadRequest, "invalid_request", "invalid trash page limit")
+			return
+		}
+		limit = parsedLimit
+	}
+	cursor, err := parseTrashCursor(request.URL.Query().Get("cursor"))
+	if err != nil {
+		httputil.WriteError(responseWriter, http.StatusBadRequest, "invalid_request", "invalid trash cursor")
+		return
+	}
+	entries, nextCursor, total, totalItemCount, err := h.repo.ListTrashPage(request.Context(), ownerID, limit, cursor)
+	if err != nil {
+		httputil.WriteError(responseWriter, http.StatusInternalServerError, "internal_error", "failed to list trash")
+		return
+	}
+	httputil.WriteJSON(responseWriter, http.StatusOK, TrashPage{
+		Data: entries,
+		Meta: ContentsMeta{
+			RequestID:      uuid.NewString(),
+			NextCursor:     nextCursor,
+			Total:          total,
+			TotalItemCount: totalItemCount,
+		},
+	})
+}
+
 func (h *Handler) HandleRestoreTrash(w http.ResponseWriter, r *http.Request) {
 	userID, ok := auth.UserIDFrom(r.Context())
 	if !ok {
@@ -537,6 +574,10 @@ func (h *Handler) HandleRestoreTrash(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.repo.RestoreBatch(r.Context(), userID, batchID); errors.Is(err, ErrNotFound) {
 		httputil.WriteError(w, http.StatusNotFound, "trash_batch_not_found", "trash batch not found")
+		return
+	} else if errors.Is(err, ErrDepthExceeded) || errors.Is(err, ErrItemsLimitExceeded) ||
+		errors.Is(err, ErrFolderCountExceeded) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "restore_limit_exceeded", "the item cannot be restored because its destination has reached a library limit")
 		return
 	} else if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to restore trash batch")
@@ -560,13 +601,35 @@ func (h *Handler) HandlePurgeTrash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var confirmation struct {
-		Confirm bool `json:"confirm"`
+		Confirm          bool   `json:"confirm"`
+		ConfirmationText string `json:"confirmationText"`
 	}
-	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&confirmation)
+	if r.Body == nil || json.NewDecoder(r.Body).Decode(&confirmation) != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid_request", "confirmation is required")
+		return
 	}
 	if !confirmation.Confirm {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_request", "confirmation is required")
+		return
+	}
+	itemCount, err := h.repo.CountActiveTrashBatchItems(r.Context(), userID, batchID)
+	if errors.Is(err, ErrNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "trash_batch_not_found", "trash batch not found")
+		return
+	}
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to inspect trash batch")
+		return
+	}
+	if itemCount > config.TrashTypedConfirmationItemLimit && confirmation.ConfirmationText != "DELETE" {
+		httputil.WriteError(w, http.StatusBadRequest, "confirmation_required", "type DELETE to permanently delete this batch")
+		return
+	}
+	if err := h.repo.ClaimTrashBatchForPurge(r.Context(), userID, batchID); errors.Is(err, ErrNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "trash_batch_not_found", "trash batch not found")
+		return
+	} else if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to prepare permanent delete")
 		return
 	}
 	videoKeys, err := h.repo.GetPurgeVideoKeys(r.Context(), userID, &batchID)
@@ -574,11 +637,19 @@ func (h *Handler) HandlePurgeTrash(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to prepare permanent delete")
 		return
 	}
+	if err := h.deleteMediaKeys(r.Context(), videoKeys); err != nil {
+		slog.Error("Failed to delete trashed media assets", "error", err, "owner_id", userID, "batch_id", batchID)
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to delete media assets; try again")
+		return
+	}
 	if err := h.repo.PurgeBatch(r.Context(), userID, batchID); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "trash_batch_not_found", "trash batch not found")
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to permanently delete trash batch")
 		return
 	}
-	h.deleteMediaKeys(r.Context(), videoKeys)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -592,10 +663,24 @@ func (h *Handler) HandleEmptyTrash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var confirmation struct {
-		Confirm bool `json:"confirm"`
+		Confirm          bool   `json:"confirm"`
+		ConfirmationText string `json:"confirmationText"`
 	}
 	if r.Body == nil || json.NewDecoder(r.Body).Decode(&confirmation) != nil || !confirmation.Confirm {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_request", "confirmation is required")
+		return
+	}
+	itemCount, err := h.repo.CountActiveTrashItems(r.Context(), userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to inspect trash")
+		return
+	}
+	if itemCount > config.TrashTypedConfirmationItemLimit && confirmation.ConfirmationText != "DELETE" {
+		httputil.WriteError(w, http.StatusBadRequest, "confirmation_required", "type DELETE to permanently empty Trash")
+		return
+	}
+	if err := h.repo.ClaimAllTrashForPurge(r.Context(), userID); err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to prepare empty Trash")
 		return
 	}
 	videoKeys, err := h.repo.GetPurgeVideoKeys(r.Context(), userID, nil)
@@ -603,23 +688,20 @@ func (h *Handler) HandleEmptyTrash(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to prepare permanent delete")
 		return
 	}
+	if err := h.deleteMediaKeys(r.Context(), videoKeys); err != nil {
+		slog.Error("Failed to delete trashed media assets", "error", err, "owner_id", userID)
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to delete media assets; try again")
+		return
+	}
 	if err := h.repo.PurgeAll(r.Context(), userID); err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to empty trash")
 		return
 	}
-	h.deleteMediaKeys(r.Context(), videoKeys)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) deleteMediaKeys(ctx context.Context, keys []string) {
-	if h.store == nil {
-		return
-	}
-	for _, key := range keys {
-		if key != "" {
-			_ = h.store.Delete(ctx, key)
-		}
-	}
+func (h *Handler) deleteMediaKeys(ctx context.Context, keys []string) error {
+	return deleteTrashMediaAssets(ctx, h.store, keys)
 }
 
 func (h *Handler) HandleRestoreItem(w http.ResponseWriter, r *http.Request) {
@@ -645,7 +727,14 @@ func (h *Handler) HandleRestoreItem(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to find trash batch")
 		return
 	}
-	if err := h.repo.RestoreBatch(r.Context(), userID, batchID); err != nil {
+	if err := h.repo.RestoreBatch(r.Context(), userID, batchID); errors.Is(err, ErrNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "trash_batch_not_found", "trash batch not found")
+		return
+	} else if errors.Is(err, ErrDepthExceeded) || errors.Is(err, ErrItemsLimitExceeded) ||
+		errors.Is(err, ErrFolderCountExceeded) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "restore_limit_exceeded", "the item cannot be restored because its destination has reached a library limit")
+		return
+	} else if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to restore item")
 		return
 	}
@@ -722,11 +811,23 @@ func (h *Handler) HandleBatchTrash(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "batch_limit_exceeded", "batch size exceeds the configured limit")
 		return
 	}
-	if err := h.repo.BatchTrash(r.Context(), userID, req.Items); err != nil {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "invalid_trash", "one or more items could not be trashed")
+	batches, err := h.repo.BatchTrash(r.Context(), userID, req.Items)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "item_not_found", "one or more items were not found")
+		} else if errors.Is(err, ErrConflict) {
+			httputil.WriteError(w, http.StatusConflict, "version_conflict", "one or more items have changed")
+		} else if errors.Is(err, ErrInvalidInput) {
+			httputil.WriteError(w, http.StatusBadRequest, "invalid_trash", "one or more items cannot be trashed")
+		} else {
+			httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to trash items")
+		}
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]int{"affectedCount": len(req.Items)})
+	httputil.WriteJSON(w, http.StatusOK, APIResponse[[]BatchTrashResult]{
+		Data: batches,
+		Meta: ResponseMeta{RequestID: uuid.NewString()},
+	})
 }
 
 func (h *Handler) HandleTree(w http.ResponseWriter, r *http.Request) {

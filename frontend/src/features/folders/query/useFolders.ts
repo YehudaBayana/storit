@@ -7,6 +7,8 @@ import {
   getFolderContents,
   moveLibraryItem,
   getTrashItems,
+  getTrashBatchCount,
+  getTrashItemCount,
   restoreLibraryItem,
   emptyTrashBin,
   deleteLibraryItem,
@@ -37,6 +39,20 @@ export function useTrashItems() {
   return useQuery({
     queryKey: folderKeys.trash(),
     queryFn: () => getTrashItems(),
+  });
+}
+
+export function useTrashBatchCount() {
+  return useQuery({
+    queryKey: [...folderKeys.trash(), "count"],
+    queryFn: getTrashBatchCount,
+  });
+}
+
+export function useTrashItemCount() {
+  return useQuery({
+    queryKey: [...folderKeys.trash(), "item-count"],
+    queryFn: getTrashItemCount,
   });
 }
 
@@ -84,6 +100,7 @@ export function useMoveLibraryItem() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
       queryClient.invalidateQueries({ queryKey: videoKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }
@@ -95,6 +112,7 @@ export function useRestoreLibraryItem() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
       queryClient.invalidateQueries({ queryKey: videoKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }
@@ -106,6 +124,7 @@ export function useEmptyTrash() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
       queryClient.invalidateQueries({ queryKey: videoKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }
@@ -113,10 +132,12 @@ export function useEmptyTrash() {
 export function usePermanentlyDeleteTrashBatch() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: permanentlyDeleteTrashBatch,
+    mutationFn: ({ batchId, confirmationText }: { batchId: string; confirmationText: string }) =>
+      permanentlyDeleteTrashBatch(batchId, confirmationText),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
       queryClient.invalidateQueries({ queryKey: videoKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }
@@ -129,6 +150,7 @@ export function useBatchTrashItems() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
       queryClient.invalidateQueries({ queryKey: videoKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }

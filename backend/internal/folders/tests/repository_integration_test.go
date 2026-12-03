@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"backend/internal/auth"
 	"backend/internal/config"
@@ -98,6 +99,76 @@ func TestCreateUsesUnicodeNameEquivalenceAndConfiguredLimits(t *testing.T) {
 	limitedRepository := folders.NewRepository(pool, limitedLimits)
 	if _, err := limitedRepository.Create(context.Background(), owner.ID, &root.ID, "another"); !errors.Is(err, folders.ErrItemsLimitExceeded) {
 		t.Fatalf("create over-capacity folder error = %v, want ErrItemsLimitExceeded", err)
+	}
+}
+
+func TestTrashingFolderIncludesMediaAndRestoresNameConflict(t *testing.T) {
+	pool := testutils.OpenTestDB(t)
+	owner := testutils.SeedAuthUser(t, pool)
+	registerFolderCleanup(t, pool, owner.ID)
+	repository := folders.NewRepository(pool, config.DefaultFolderLimits())
+	root, err := repository.GetOrCreateRoot(context.Background(), owner.ID)
+	if err != nil {
+		t.Fatalf("get fixture root: %v", err)
+	}
+	archive, err := repository.Create(context.Background(), owner.ID, &root.ID, "Archive")
+	if err != nil {
+		t.Fatalf("create archive folder: %v", err)
+	}
+	nested, err := repository.Create(context.Background(), owner.ID, &archive.ID, "Nested")
+	if err != nil {
+		t.Fatalf("create nested folder: %v", err)
+	}
+	mediaID := uuid.New()
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO video (id, owner_id, title, original_key, folder_id)
+		VALUES ($1, $2, 'clip', 'trash-test/original', $3)`,
+		mediaID, owner.ID, nested.ID); err != nil {
+		t.Fatalf("insert fixture media: %v", err)
+	}
+
+	if err := repository.TrashItem(context.Background(), owner.ID, archive.ID, "folder"); err != nil {
+		t.Fatalf("trash archive folder: %v", err)
+	}
+	trashEntries, _, total, totalItemCount, err := repository.ListTrashPage(context.Background(), owner.ID, 10, nil)
+	if err != nil {
+		t.Fatalf("list trash batches: %v", err)
+	}
+	if total != 1 || totalItemCount != 3 || len(trashEntries) != 1 || trashEntries[0].Name != "Archive" ||
+		trashEntries[0].OriginalPath != "My Library / Archive" || trashEntries[0].ItemCount != 3 {
+		t.Fatalf("trash entries = %#v, total = %d", trashEntries, total)
+	}
+
+	if _, err := repository.Create(context.Background(), owner.ID, &root.ID, "Archive"); err != nil {
+		t.Fatalf("create conflicting sibling: %v", err)
+	}
+	if err := repository.RestoreBatch(context.Background(), owner.ID, trashEntries[0].BatchID); err != nil {
+		t.Fatalf("restore archive batch: %v", err)
+	}
+
+	var restoredName string
+	var restoredParent uuid.UUID
+	var restoredFolderTrashTime *time.Time
+	if err := pool.QueryRow(context.Background(), `
+		SELECT name, parent_id, trashed_at
+		FROM folders WHERE id = $1 AND owner_id = $2`,
+		archive.ID, owner.ID).Scan(&restoredName, &restoredParent, &restoredFolderTrashTime); err != nil {
+		t.Fatalf("read restored archive: %v", err)
+	}
+	if restoredName != "Archive (2)" || restoredParent != root.ID || restoredFolderTrashTime != nil {
+		t.Fatalf("restored archive = name %q, parent %s, trashed_at %v",
+			restoredName, restoredParent, restoredFolderTrashTime)
+	}
+	var restoredMediaFolder uuid.UUID
+	var restoredMediaTrashTime *time.Time
+	if err := pool.QueryRow(context.Background(), `
+		SELECT folder_id, trashed_at
+		FROM video WHERE id = $1 AND owner_id = $2`,
+		mediaID, owner.ID).Scan(&restoredMediaFolder, &restoredMediaTrashTime); err != nil {
+		t.Fatalf("read restored media: %v", err)
+	}
+	if restoredMediaFolder != nested.ID || restoredMediaTrashTime != nil {
+		t.Fatalf("restored media folder = %s, trashed_at = %v", restoredMediaFolder, restoredMediaTrashTime)
 	}
 }
 

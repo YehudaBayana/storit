@@ -49,6 +49,23 @@ type TrashBatch struct {
 	Status               string     `json:"status"`
 }
 
+type TrashEntry struct {
+	BatchID          uuid.UUID  `json:"batchId"`
+	ItemID           uuid.UUID  `json:"itemId"`
+	ItemType         string     `json:"itemType"`
+	Name             string     `json:"name"`
+	OriginalParentID *uuid.UUID `json:"originalParentId,omitempty"`
+	OriginalPath     string     `json:"originalPath"`
+	ItemCount        int        `json:"itemCount"`
+	DeletedAt        time.Time  `json:"deletedAt"`
+	PurgeAfter       time.Time  `json:"purgeAfter"`
+}
+
+type TrashPage struct {
+	Data []TrashEntry `json:"data"`
+	Meta ContentsMeta `json:"meta"`
+}
+
 type CreateFolderRequest struct {
 	ParentID *uuid.UUID `json:"parent_id"`
 	Name     string     `json:"name"`
@@ -102,9 +119,10 @@ type ContentsPage struct {
 }
 
 type ContentsMeta struct {
-	RequestID  string `json:"requestId"`
-	NextCursor string `json:"nextCursor,omitempty"`
-	Total      int    `json:"totalEstimate"`
+	RequestID      string `json:"requestId"`
+	NextCursor     string `json:"nextCursor,omitempty"`
+	Total          int    `json:"totalEstimate"`
+	TotalItemCount int    `json:"totalItemCount,omitempty"`
 }
 
 type APIResponse[T any] struct {
@@ -144,6 +162,11 @@ type BatchMoveRequest struct {
 
 type BatchTrashRequest struct {
 	Items []BatchItem `json:"items"`
+}
+
+type BatchTrashResult struct {
+	BatchID   uuid.UUID `json:"batchId"`
+	ItemCount int       `json:"itemCount"`
 }
 
 type TreeNode struct {
