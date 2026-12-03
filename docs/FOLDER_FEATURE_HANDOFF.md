@@ -27,10 +27,13 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 - Phase 5 Interactions: **done**. Added a per-user in-session undo stack (20 actions)
   for move, rename, empty-folder create, trash, and restore. Cmd/Ctrl+Z ignores
   editable fields; undo toasts persist while hovered/focused.
+- Phase 6 Polish: fixed undo-toast timing so hover/focus pauses its remaining display
+  time and extends the matching undo deadline by the same interval. Added focused timer
+  and deadline tests.
 
 ## Risks and verification
 
-- `frontend/yarn verify` passes (build, lint, formatting, 6 suites/29 tests).
+- `cd frontend && yarn verify` passes (build, lint, formatting, 6 suites/31 tests).
 - `cd backend && go test ./...` passes.
 - `yarn test-server` remains blocked by Yarn parsing `${DB_URL/.../...}`. The focused
   Trash integration test compiles but cannot connect to local PostgreSQL:
@@ -49,8 +52,8 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 2. Browse UI **done** → 3. Mutations **done** → 4. Trash implemented
    (integration verification pending) → 5. Interactions **done** → 6. Polish.
 
-Next action: implement Phase 6 Polish; rerun the focused Trash integration test when
-a working test database is available.
+Next action: rerun `yarn test-server` after fixing the root script's Yarn interpolation
+issue, then rerun the focused Trash integration test with working PostgreSQL credentials.
 
 ## Agent method
 

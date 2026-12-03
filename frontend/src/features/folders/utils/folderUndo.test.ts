@@ -28,4 +28,20 @@ describe("FolderUndoHistory", () => {
     expect(history.latest("user-1")).toBeNull();
     expect(history.latest("user-2")).toBeNull();
   });
+
+  it("extends the undo deadline by the time its toast stays paused", () => {
+    const history = new FolderUndoHistory();
+    history.activate("user-1");
+    const entry = history.add("user-1", 10_000, async () => {});
+
+    history.pause("user-1", entry, 9_500);
+
+    expect(history.isExpired(entry, 20_000)).toBe(false);
+
+    history.resume("user-1", entry, 20_000);
+
+    expect(entry.expiresAt).toBe(20_500);
+    expect(history.isExpired(entry, 20_499)).toBe(false);
+    expect(history.isExpired(entry, 20_501)).toBe(true);
+  });
 });

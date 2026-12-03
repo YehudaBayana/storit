@@ -22,7 +22,7 @@ export function useFolderUndo(ownerId: string | null) {
         showErrorToast("This action can no longer be undone.");
         return;
       }
-      if (Date.now() > entry.expiresAt) {
+      if (folderUndoHistory.isExpired(entry, Date.now())) {
         if (entry.toastId) removeToast(entry.toastId);
         showErrorToast("The undo window has expired.");
         return;
@@ -53,6 +53,13 @@ export function useFolderUndo(ownerId: string | null) {
       const toastId = showSuccessToast(message, {
         label: "Undo",
         onClick: () => void executeUndo(entry),
+        onPauseChange: (isPaused) => {
+          if (isPaused) {
+            folderUndoHistory.pause(ownerId, entry, Date.now());
+          } else {
+            folderUndoHistory.resume(ownerId, entry, Date.now());
+          }
+        },
       });
       entry.toastId = toastId;
     },

@@ -8,6 +8,7 @@ export const toastDurationMs = 10_000;
 export interface ToastAction {
   label: string;
   onClick: () => void;
+  onPauseChange?: (isPaused: boolean, pausedDurationMs?: number) => void;
 }
 
 export interface Toast {
