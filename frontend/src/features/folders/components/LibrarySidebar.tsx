@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActionIcon,
   Badge,
@@ -38,10 +38,47 @@ export function LibrarySidebar({
   const [loadedParents, setLoadedParents] = useState<Set<string>>(new Set());
   const [failedParents, setFailedParents] = useState<Set<string>>(new Set());
   const [loadingParents, setLoadingParents] = useState<Set<string>>(new Set());
-  const treeNodes = [...(treeQuery.data ?? []), ...additionalTreeNodes];
+  const [focusedTreeNode, setFocusedTreeNode] = useState<{
+    folderId: string | null;
+    nodeId: string;
+  } | null>(null);
+  const treeNodeRefs = useRef(new Map<string, HTMLElement>());
+  const treeNodes = useMemo(
+    () => [...(treeQuery.data ?? []), ...additionalTreeNodes],
+    [additionalTreeNodes, treeQuery.data],
+  );
   const rootNode = treeNodes.find((node) => node.depth === 0);
   const currentPathKey = currentPathIds.join("/");
-  const defaultExpandedIds = new Set([...currentPathIds, ...(rootNode ? [rootNode.id] : [])]);
+  const defaultExpandedIds = useMemo(
+    () =>
+      new Set([
+        ...(currentPathKey ? currentPathKey.split("/") : []),
+        ...(rootNode ? [rootNode.id] : []),
+      ]),
+    [currentPathKey, rootNode],
+  );
+  const expandedTreeNodes = useMemo(
+    () => expandedIds ?? defaultExpandedIds,
+    [defaultExpandedIds, expandedIds],
+  );
+  const activeTreeNodeId =
+    (focusedTreeNode?.folderId === currentFolderId ? focusedTreeNode.nodeId : null) ??
+    currentFolderId ??
+    rootNode?.id ??
+    null;
+  const visibleTreeNodes = useMemo(() => {
+    const visibleNodes: FolderTreeNode[] = [];
+    const appendVisibleNodes = (parentId: string | null) => {
+      treeNodes
+        .filter((node) => node.parentId === parentId)
+        .forEach((node) => {
+          visibleNodes.push(node);
+          if (expandedTreeNodes.has(node.id)) appendVisibleNodes(node.id);
+        });
+    };
+    appendVisibleNodes(null);
+    return visibleNodes;
+  }, [expandedTreeNodes, treeNodes]);
 
   useEffect(() => {
     if (!treeQuery.data || !currentPathKey) return;
@@ -127,21 +164,86 @@ export function LibrarySidebar({
     }
   };
 
+  const focusTreeNode = (nodeId: string) => {
+    setFocusedTreeNode({ folderId: currentFolderId, nodeId });
+    treeNodeRefs.current.get(nodeId)?.focus();
+  };
+
+  const handleTreeItemKeyDown = (event: React.KeyboardEvent, node: FolderTreeNode) => {
+    const visibleNodeIndex = visibleTreeNodes.findIndex(
+      (visibleNode) => visibleNode.id === node.id,
+    );
+    const childNodes = treeNodes.filter((candidate) => candidate.parentId === node.id);
+    const isExpanded = expandedTreeNodes.has(node.id);
+
+    switch (event.key) {
+      case "ArrowDown": {
+        event.preventDefault();
+        const nextNode = visibleTreeNodes[visibleNodeIndex + 1];
+        if (nextNode) focusTreeNode(nextNode.id);
+        break;
+      }
+      case "ArrowUp": {
+        event.preventDefault();
+        const previousNode = visibleTreeNodes[visibleNodeIndex - 1];
+        if (previousNode) focusTreeNode(previousNode.id);
+        break;
+      }
+      case "ArrowRight":
+        event.preventDefault();
+        if (node.hasChildren && !isExpanded) {
+          void toggleExpanded(node);
+        } else if (isExpanded && childNodes[0]) {
+          focusTreeNode(childNodes[0].id);
+        }
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        if (node.hasChildren && isExpanded) {
+          void toggleExpanded(node);
+        } else if (node.parentId) {
+          focusTreeNode(node.parentId);
+        }
+        break;
+      case "Home":
+        event.preventDefault();
+        if (visibleTreeNodes[0]) focusTreeNode(visibleTreeNodes[0].id);
+        break;
+      case "End":
+        event.preventDefault();
+        if (visibleTreeNodes.length > 0) {
+          focusTreeNode(visibleTreeNodes[visibleTreeNodes.length - 1].id);
+        }
+        break;
+      case "Enter":
+      case " ":
+        event.preventDefault();
+        onNavigate(node.depth === 0 ? null : node.id);
+        break;
+    }
+  };
+
   const renderNode = (node: FolderTreeNode, depth: number): React.ReactNode => {
     const childNodes = treeNodes.filter((candidate) => candidate.parentId === node.id);
-    const isExpanded = (expandedIds ?? defaultExpandedIds).has(node.id);
+    const isExpanded = expandedTreeNodes.has(node.id);
     const hasError = failedParents.has(node.id);
     return (
-      <Box key={node.id}>
+      <Box key={node.id} role="none">
         <Group gap={4} wrap="nowrap" pl={depth * 14}>
-          <ActionIcon
-            variant="subtle"
-            color="gray"
-            size="sm"
-            aria-label={`${isExpanded ? "Collapse" : "Expand"} ${node.name}`}
-            aria-expanded={isExpanded}
-            disabled={!node.hasChildren}
-            onClick={() => void toggleExpanded(node)}
+          <Box
+            aria-hidden="true"
+            onClick={() => {
+              if (node.hasChildren) void toggleExpanded(node);
+            }}
+            style={{
+              width: 28,
+              height: 28,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flex: "0 0 auto",
+              cursor: node.hasChildren ? "pointer" : "default",
+            }}
           >
             {loadingParents.has(node.id) ? (
               <FiRefreshCw size={13} />
@@ -150,9 +252,23 @@ export function LibrarySidebar({
             ) : (
               <FiChevronRight size={14} />
             )}
-          </ActionIcon>
+          </Box>
           <UnstyledButton
+            role="treeitem"
+            aria-label={node.name}
+            aria-level={depth + 1}
+            aria-expanded={node.hasChildren ? isExpanded : undefined}
+            aria-selected={
+              node.depth === 0 ? currentFolderId === null : currentFolderId === node.id
+            }
             onClick={() => onNavigate(node.depth === 0 ? null : node.id)}
+            onFocus={() => setFocusedTreeNode({ folderId: currentFolderId, nodeId: node.id })}
+            onKeyDown={(event) => handleTreeItemKeyDown(event, node)}
+            ref={(element) => {
+              if (element) treeNodeRefs.current.set(node.id, element);
+              else treeNodeRefs.current.delete(node.id);
+            }}
+            tabIndex={activeTreeNodeId === node.id ? 0 : -1}
             aria-current={
               node.depth === 0
                 ? currentFolderId === null
@@ -168,6 +284,7 @@ export function LibrarySidebar({
               borderRadius: 4,
               padding: "6px 8px",
               textAlign: "left",
+              cursor: "pointer",
               background:
                 (node.depth === 0 && currentFolderId === null) || currentFolderId === node.id
                   ? "var(--mantine-color-blue-light)"
@@ -203,7 +320,9 @@ export function LibrarySidebar({
             </ActionIcon>
           </Group>
         )}
-        {isExpanded && childNodes.map((childNode) => renderNode(childNode, depth + 1))}
+        {isExpanded && (
+          <Box role="group">{childNodes.map((childNode) => renderNode(childNode, depth + 1))}</Box>
+        )}
       </Box>
     );
   };
@@ -234,7 +353,9 @@ export function LibrarySidebar({
           </ActionIcon>
         </Group>
       ) : rootNode ? (
-        renderNode(rootNode, 0)
+        <Box role="tree" aria-label="Library folders">
+          {renderNode(rootNode, 0)}
+        </Box>
       ) : (
         <Text size="sm" c="dimmed" px="sm">
           No folders yet.

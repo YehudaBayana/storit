@@ -30,14 +30,20 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 - Phase 6 Polish: fixed undo-toast timing so hover/focus pauses its remaining display
   time and extends the matching undo deadline by the same interval. Added focused timer
   and deadline tests.
+- Spec Phase 4 Polish/accessibility: **in progress**. The library sidebar now has
+  tree/treeitem/group semantics, selected/expanded/level state, roving focus, and
+  Arrow/Home/End/Enter/Space navigation, with two focused component tests. This is
+  only one slice of Phase 4; main-content focus/ARIA, touch selection/context menu,
+  and virtualization/caching/prefetching remain.
 
 ## Risks and verification
 
-- `cd frontend && yarn verify` passes (build, lint, formatting, 6 suites/31 tests).
+- `cd frontend && yarn verify` passes (build, lint, formatting, 7 suites/33 tests).
 - `cd backend && go test ./...` passes.
-- `yarn test-server` remains blocked by Yarn parsing `${DB_URL/.../...}`. The focused
-  Trash integration test compiles but cannot connect to local PostgreSQL:
-  authentication fails for `postgres`; its runtime assertions remain unverified.
+- `yarn test-server` is blocked before running Docker/tests because Yarn parses
+  `${DB_URL/@postgres:/@127.0.0.1:}` as invalid interpolation.
+- Focused Trash integration assertions remain unverified; the prior run could not
+  authenticate to local PostgreSQL as `postgres`.
 - Undo rename/move checks server versions; undoing folder creation first verifies
   that the folder is still empty. Undo failures are surfaced to the user.
 - The read API omits media size metadata; size sorting is disabled and list sizes
@@ -47,13 +53,14 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 - Repository-wide `gofmt -l .` still reports two untouched pre-existing files:
   `backend/internal/config/tests/config_test.go` and `backend/internal/videos/model.go`.
 
-## Phases
+## Delivery phases
 
-2. Browse UI **done** → 3. Mutations **done** → 4. Trash implemented
-   (integration verification pending) → 5. Interactions **done** → 6. Polish.
+Historical implementation phases: Browse UI, mutations, Trash, interactions, and
+undo-toast polish are implemented; Trash integration verification is pending.
+Spec Phase 4 (Polish/accessibility) is still in progress as noted above.
 
-Next action: rerun `yarn test-server` after fixing the root script's Yarn interpolation
-issue, then rerun the focused Trash integration test with working PostgreSQL credentials.
+Next action: continue Phase 4 with main-content keyboard/focus management and focused
+tests; separately unblock `yarn test-server` by fixing its Yarn interpolation issue.
 
 ## Agent method
 
@@ -64,8 +71,8 @@ commands, then record verified outcomes, blockers, and one next action.
 ## Paste-ready continuation prompt
 
 ```text
-Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. Implement
-Phase 6 Polish only; read the relevant spec sections and applicable
+Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. Implement the
+next Phase 4 accessibility slice only; read the relevant spec sections and applicable
 AGENTS.md. Add focused tests, preserve unrelated work, run both required verification
 commands, and update this handoff with concise verified progress, blockers, and next action.
 ```
