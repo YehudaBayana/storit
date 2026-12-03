@@ -18,7 +18,8 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   10-second toast or Cmd/Ctrl+Z. Added the toast viewport so undo actions are visible.
   Create, single move, and batch move use persisted idempotency keys; mutations
   enforce 60/minute and batch moves 10/minute per user.
-- Phase 4 Trash: implementation complete; database-backed verification is blocked.
+- Phase 4 Trash: verified. Permanent-delete confirmations show affected item counts;
+  restoring an item whose original parent is trashed falls back to My Library.
   Folder trash now includes descendant media in one batch; restore handles name
   conflicts, unavailable parents, and configured limits. Added paginated batch
   metadata, size-aware permanent-delete confirmation, surfaced storage failures,
@@ -46,17 +47,15 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 
 ## Risks and verification
 
-- `cd frontend && yarn verify` passes (build, lint, formatting, 14 suites/55 tests).
-  Lint reports one React Compiler skip warning from TanStack Virtual.
-- `cd backend && go test ./...` passes.
-- `yarn test-server` remains blocked before Docker/tests: Yarn reports a syntax error
-  parsing `${DB_URL/@postgres:/@127.0.0.1:}`; this run reconfirmed the blocker.
-- Focused Trash integration assertions remain unverified; the prior run could not
-  authenticate to local PostgreSQL as `postgres`.
+- `yarn test-server` passes, including DB-backed Trash restore fallback and subtree
+  trash/restore tests. Fixed the Yarn script by moving env loading into Bash and using
+  the test helper's host translation.
+- `cd frontend && yarn verify` passes (build, lint, formatting, 15 suites/57 tests).
+  Lint reports one existing React Compiler skip warning from TanStack Virtual.
+- No blockers for this pass. Media size metadata remains omitted from the read API,
+  so size sorting is disabled and list sizes show unavailable.
 - Undo rename/move checks server versions; undoing folder creation first verifies
   that the folder is still empty. Undo failures are surfaced to the user.
-- The read API omits media size metadata; size sorting is disabled and list sizes
-  show unavailable.
 - Historical risk remains: migration 000012 creates unused `folders_v2`, and its
   down migration can drop canonical data. Do not edit that applied migration.
 - Repository-wide `gofmt -l .` still reports two untouched pre-existing files:
@@ -65,10 +64,10 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 ## Delivery phases
 
 Historical implementation phases: Browse UI, mutations, Trash, interactions, and
-undo-toast polish are implemented; Trash integration verification is pending.
+undo-toast polish are implemented and Trash integration verification has passed.
 Spec Phase 4 (Polish/accessibility and performance) is complete.
 
-Next action: repair the root `test-server` Yarn interpolation and rerun DB-backed tests.
+Next action: add media size metadata to the library read API and enable size display/sort.
 
 ## Agent method
 
@@ -79,8 +78,7 @@ commands, then record verified outcomes, blockers, and one next action.
 ## Paste-ready continuation prompt
 
 ```text
-Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. Phase 4 is
-complete; first unblock `yarn test-server` and verify the DB-backed Trash cases.
-Preserve unrelated work and update this handoff with concise verified progress,
-blockers, and one next action.
+Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. Trash
+verification is complete; implement the next documented gap only. Preserve unrelated
+work and update this handoff with concise verified progress, blockers, and one next action.
 ```

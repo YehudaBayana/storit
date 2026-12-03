@@ -50,6 +50,8 @@ export function FolderMoveAndTrashDialogs({
   onConfirmEmptyTrash,
 }: FolderMoveAndTrashDialogsProps) {
   const permanentItemCount = permanentItem?.trashDetails?.itemCount ?? 0;
+  const permanentItemCountLabel = `${permanentItemCount} ${permanentItemCount === 1 ? "item" : "items"}`;
+  const trashItemCountLabel = `${trashItemCount} ${trashItemCount === 1 ? "item" : "items"}`;
   const requiresPermanentDeleteConfirmation = permanentItemCount > typedConfirmationItemLimit;
   const requiresEmptyTrashConfirmation = trashItemCount > typedConfirmationItemLimit;
 
@@ -87,7 +89,8 @@ export function FolderMoveAndTrashDialogs({
       >
         <Stack gap="md">
           <Text size="sm">
-            Permanently delete &quot;{permanentItem?.name}&quot;? This cannot be undone.
+            Permanently delete &quot;{permanentItem?.name}&quot; and its {permanentItemCountLabel}?
+            This cannot be undone.
           </Text>
           {requiresPermanentDeleteConfirmation && (
             <TextInput
@@ -118,7 +121,9 @@ export function FolderMoveAndTrashDialogs({
         centered
       >
         <Stack gap="md">
-          <Text size="sm">Permanently delete all items in Trash? This cannot be undone.</Text>
+          <Text size="sm">
+            Permanently delete all {trashItemCountLabel} in Trash? This cannot be undone.
+          </Text>
           {trashItemCountError && (
             <Text size="sm" c="red">
               Couldn&apos;t confirm the Trash size. Try refreshing before emptying it.

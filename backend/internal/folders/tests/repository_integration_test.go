@@ -172,6 +172,52 @@ func TestTrashingFolderIncludesMediaAndRestoresNameConflict(t *testing.T) {
 	}
 }
 
+func TestRestoreTrashFallsBackToRootWhenOriginalParentIsTrashed(t *testing.T) {
+	pool := testutils.OpenTestDB(t)
+	owner := testutils.SeedAuthUser(t, pool)
+	registerFolderCleanup(t, pool, owner.ID)
+	repository := folders.NewRepository(pool, config.DefaultFolderLimits())
+	root, err := repository.GetOrCreateRoot(context.Background(), owner.ID)
+	if err != nil {
+		t.Fatalf("get fixture root: %v", err)
+	}
+	parent, err := repository.Create(context.Background(), owner.ID, &root.ID, "Parent")
+	if err != nil {
+		t.Fatalf("create parent folder: %v", err)
+	}
+	child, err := repository.Create(context.Background(), owner.ID, &parent.ID, "Child")
+	if err != nil {
+		t.Fatalf("create child folder: %v", err)
+	}
+	if err := repository.TrashItem(context.Background(), owner.ID, child.ID, "folder"); err != nil {
+		t.Fatalf("trash child folder: %v", err)
+	}
+	childBatchID, err := repository.FindActiveBatch(context.Background(), owner.ID, child.ID, "folder")
+	if err != nil {
+		t.Fatalf("find child trash batch: %v", err)
+	}
+	if err := repository.TrashItem(context.Background(), owner.ID, parent.ID, "folder"); err != nil {
+		t.Fatalf("trash parent folder: %v", err)
+	}
+
+	if err := repository.RestoreBatch(context.Background(), owner.ID, childBatchID); err != nil {
+		t.Fatalf("restore child with trashed original parent: %v", err)
+	}
+
+	var restoredParentID uuid.UUID
+	var restoredTrashTime *time.Time
+	if err := pool.QueryRow(context.Background(), `
+		SELECT parent_id, trashed_at
+		FROM folders WHERE id = $1 AND owner_id = $2`,
+		child.ID, owner.ID).Scan(&restoredParentID, &restoredTrashTime); err != nil {
+		t.Fatalf("read restored child: %v", err)
+	}
+	if restoredParentID != root.ID || restoredTrashTime != nil {
+		t.Fatalf("restored child parent = %s, trashed_at = %v; want root %s and active",
+			restoredParentID, restoredTrashTime, root.ID)
+	}
+}
+
 func TestLibraryContentsEndpointReturnsCursorPageAndOwnerScopedNotFound(t *testing.T) {
 	pool := testutils.OpenTestDB(t)
 	owner := testutils.SeedAuthUser(t, pool)
