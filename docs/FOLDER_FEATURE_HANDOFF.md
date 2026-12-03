@@ -30,15 +30,18 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 - Phase 6 Polish: fixed undo-toast timing so hover/focus pauses its remaining display
   time and extends the matching undo deadline by the same interval. Added focused timer
   and deadline tests.
-- Spec Phase 4 Polish/accessibility: **in progress**. The library sidebar now has
-  tree/treeitem/group semantics, selected/expanded/level state, roving focus, and
-  Arrow/Home/End/Enter/Space navigation, with two focused component tests. This is
-  only one slice of Phase 4; main-content focus/ARIA, touch selection/context menu,
-  and virtualization/caching/prefetching remain.
+- Spec Phase 4 Polish/accessibility: **in progress**. Sidebar tree semantics and
+  keyboard navigation are tested. Main contents now expose listbox/options with
+  roving focus, grid/list Arrow/Home/End/Page navigation, Enter/F2 behavior, focus
+  recovery after item removal/edit, and polite focus announcements. Focused tests
+  cover navigation and option semantics. Remaining: real selection and batch
+  shortcuts, touch selection/context menus, and virtualization/caching/prefetching.
+  The current card click still opens immediately, so click-to-select and
+  double-click-to-open are not yet implemented.
 
 ## Risks and verification
 
-- `cd frontend && yarn verify` passes (build, lint, formatting, 7 suites/33 tests).
+- `cd frontend && yarn verify` passes (build, lint, formatting, 9 suites/37 tests).
 - `cd backend && go test ./...` passes.
 - `yarn test-server` is blocked before running Docker/tests because Yarn parses
   `${DB_URL/@postgres:/@127.0.0.1:}` as invalid interpolation.
@@ -59,8 +62,8 @@ Historical implementation phases: Browse UI, mutations, Trash, interactions, and
 undo-toast polish are implemented; Trash integration verification is pending.
 Spec Phase 4 (Polish/accessibility) is still in progress as noted above.
 
-Next action: continue Phase 4 with main-content keyboard/focus management and focused
-tests; separately unblock `yarn test-server` by fixing its Yarn interpolation issue.
+Next action: implement the next Phase 4 slice for touch selection and context menus;
+the `yarn test-server` interpolation blocker needs a separate fix.
 
 ## Agent method
 

@@ -2,6 +2,7 @@
 
 import { ActionIcon, Box, Group, Image, Menu, Text, UnstyledButton } from "@mantine/core";
 import { FiFolder, FiMoreVertical, FiTrash2, FiVideo } from "react-icons/fi";
+import type { KeyboardEvent } from "react";
 import { getVideoThumbnailUrl } from "@/features/videos/api/videos";
 import { formatDate } from "@/features/videos/utils/formatters";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
@@ -16,9 +17,14 @@ interface LibraryItemCardProps {
   maxNameLength?: number;
   editError?: string | null;
   isEditPending?: boolean;
+  isFocused?: boolean;
+  primaryActionRef?: (element: HTMLButtonElement | null) => void;
+  primaryActionTabIndex?: number;
   onEditValueChange?: (value: string) => void;
   onEditSubmit?: () => void;
   onEditCancel?: () => void;
+  onPrimaryActionFocus?: () => void;
+  onPrimaryActionKeyDown?: (event: KeyboardEvent<HTMLButtonElement>) => void;
   onOpen: () => void;
   onRename: () => void;
   onMove: () => void;
@@ -33,9 +39,14 @@ export function LibraryItemCard({
   maxNameLength = 255,
   editError = null,
   isEditPending = false,
+  isFocused = false,
+  primaryActionRef,
+  primaryActionTabIndex = 0,
   onEditValueChange,
   onEditSubmit,
   onEditCancel,
+  onPrimaryActionFocus,
+  onPrimaryActionKeyDown,
   onOpen,
   onRename,
   onMove,
@@ -92,6 +103,12 @@ export function LibraryItemCard({
           ) : (
             <UnstyledButton
               onClick={onOpen}
+              onFocus={onPrimaryActionFocus}
+              onKeyDown={onPrimaryActionKeyDown}
+              ref={primaryActionRef}
+              role="option"
+              aria-selected={isFocused}
+              tabIndex={primaryActionTabIndex}
               aria-label={`Open ${typeLabel.toLocaleLowerCase()} ${item.name}`}
               style={{
                 display: "block",
@@ -140,6 +157,12 @@ export function LibraryItemCard({
         <>
           <UnstyledButton
             onClick={onOpen}
+            onFocus={onPrimaryActionFocus}
+            onKeyDown={onPrimaryActionKeyDown}
+            ref={primaryActionRef}
+            role="option"
+            aria-selected={isFocused}
+            tabIndex={primaryActionTabIndex}
             aria-label={`Open ${typeLabel.toLocaleLowerCase()} ${item.name}`}
             style={{ width: "100%", textAlign: "left", borderRadius: 6, padding: 8 }}
           >
