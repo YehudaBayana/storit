@@ -1,8 +1,9 @@
 "use client";
 
-import { ActionIcon, Box, Group, Image, Menu, Text, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Box, Checkbox, Group, Image, Menu, Text, UnstyledButton } from "@mantine/core";
+import { useEffect, useState } from "react";
 import { FiFolder, FiMoreVertical, FiTrash2, FiVideo } from "react-icons/fi";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { getVideoThumbnailUrl } from "@/features/videos/api/videos";
 import { formatDate } from "@/features/videos/utils/formatters";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
@@ -14,12 +15,18 @@ interface LibraryItemCardProps {
   viewMode: LibraryViewMode;
   isEditingFolder?: boolean;
   editValue?: string;
+  isCut?: boolean;
   maxNameLength?: number;
   editError?: string | null;
   isEditPending?: boolean;
   isFocused?: boolean;
+  isSelected?: boolean;
+  isSelectionMode?: boolean;
   primaryActionRef?: (element: HTMLButtonElement | null) => void;
   primaryActionTabIndex?: number;
+  contextMenuContent?: ReactNode;
+  onSelect?: (event?: MouseEvent) => void;
+  onContextMenu?: (event: MouseEvent) => void;
   onEditValueChange?: (value: string) => void;
   onEditSubmit?: () => void;
   onEditCancel?: () => void;
@@ -36,12 +43,18 @@ export function LibraryItemCard({
   viewMode,
   isEditingFolder = false,
   editValue = "",
+  isCut = false,
   maxNameLength = 255,
   editError = null,
   isEditPending = false,
   isFocused = false,
+  isSelected = false,
+  isSelectionMode = false,
   primaryActionRef,
   primaryActionTabIndex = 0,
+  contextMenuContent,
+  onSelect,
+  onContextMenu,
   onEditValueChange,
   onEditSubmit,
   onEditCancel,
@@ -52,8 +65,31 @@ export function LibraryItemCard({
   onMove,
   onTrash,
 }: LibraryItemCardProps) {
+  const [contextMenuOpened, setContextMenuOpened] = useState(false);
   const isFolder = item.item_type === "folder";
   const typeLabel = isFolder ? "Folder" : item.media_type || "Media";
+  useEffect(() => {
+    if (!contextMenuOpened) return;
+    const closeContextMenu = () => setContextMenuOpened(false);
+    window.addEventListener("scroll", closeContextMenu, true);
+    window.addEventListener("resize", closeContextMenu);
+    window.addEventListener("blur", closeContextMenu);
+    return () => {
+      window.removeEventListener("scroll", closeContextMenu, true);
+      window.removeEventListener("resize", closeContextMenu);
+      window.removeEventListener("blur", closeContextMenu);
+    };
+  }, [contextMenuOpened]);
+
+  const handlePrimaryClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (isSelectionMode || event.metaKey || event.ctrlKey || event.shiftKey) {
+      onSelect?.(event);
+      return;
+    }
+    if (event.detail === 1) onSelect?.(event);
+  };
+
   const folderName = isEditingFolder ? (
     <LibraryFolderNameEditor
       label={`${item.id === "__creating_folder__" ? "New" : "Rename"} folder`}
@@ -71,10 +107,11 @@ export function LibraryItemCard({
     </Text>
   );
   const actions = (
-    <Menu position="bottom-end" withinPortal>
+    <Menu position="bottom-end" withinPortal styles={{ item: { minHeight: 44 } }}>
       <Menu.Target>
         <ActionIcon
           variant="subtle"
+          size={44}
           aria-label={`Actions for ${item.name}`}
           onClick={(event) => event.stopPropagation()}
         >
@@ -93,106 +130,210 @@ export function LibraryItemCard({
 
   if (viewMode === "list") {
     return (
-      <Group wrap="nowrap" gap="xs">
-        <Group wrap="nowrap" style={{ flex: 1, minWidth: 0 }}>
-          {isEditingFolder ? (
-            <Group wrap="nowrap" gap="xs" style={{ flex: 1, minWidth: 0 }}>
-              <FiFolder size={17} color="var(--mantine-color-blue-5)" />
-              {folderName}
-            </Group>
-          ) : (
-            <UnstyledButton
-              onClick={onOpen}
-              onFocus={onPrimaryActionFocus}
-              onKeyDown={onPrimaryActionKeyDown}
-              ref={primaryActionRef}
-              role="option"
-              aria-selected={isFocused}
-              tabIndex={primaryActionTabIndex}
-              aria-label={`Open ${typeLabel.toLocaleLowerCase()} ${item.name}`}
-              style={{
-                display: "block",
-                flex: 1,
-                minWidth: 0,
-                borderRadius: 4,
-                padding: "8px 10px",
-                textAlign: "left",
-              }}
-            >
-              <Group wrap="nowrap" gap="md">
-                <Group gap="xs" wrap="nowrap" style={{ flex: 1, minWidth: 0 }}>
-                  {isFolder ? (
-                    <FiFolder size={17} color="var(--mantine-color-blue-5)" />
-                  ) : (
-                    <FiVideo size={17} />
-                  )}
+      <Menu
+        opened={contextMenuOpened}
+        onChange={setContextMenuOpened}
+        position="bottom-start"
+        withinPortal
+        returnFocus
+        loop
+        styles={{ item: { minHeight: 44 } }}
+      >
+        <Menu.ContextMenu longPressDelay={500}>
+          <Group
+            wrap="nowrap"
+            gap="xs"
+            onContextMenu={(event) => {
+              onContextMenu?.(event);
+              event.stopPropagation();
+            }}
+            style={{
+              borderRadius: 6,
+              background: isSelected ? "var(--mantine-color-blue-light)" : undefined,
+              outline: isSelected ? "1px solid var(--mantine-color-blue-5)" : undefined,
+              boxShadow: isFocused ? "0 0 0 2px var(--mantine-color-blue-6)" : undefined,
+              opacity: isCut ? 0.5 : undefined,
+            }}
+          >
+            <Group wrap="nowrap" style={{ flex: 1, minWidth: 0 }}>
+              {isEditingFolder ? (
+                <Group wrap="nowrap" gap="xs" style={{ flex: 1, minWidth: 0 }}>
+                  <FiFolder size={17} color="var(--mantine-color-blue-5)" />
                   {folderName}
                 </Group>
-                <Text size="sm" c="dimmed" w={90}>
-                  {typeLabel}
-                </Text>
-                <Text size="sm" c="dimmed" w={80}>
-                  {item.size_bytes === undefined ? "-" : `${item.size_bytes} B`}
-                </Text>
-                <Text size="sm" c="dimmed" w={110}>
-                  {formatDate(item.updated_at)}
-                </Text>
-              </Group>
-            </UnstyledButton>
-          )}
-          {!isEditingFolder && actions}
-        </Group>
-      </Group>
+              ) : (
+                <>
+                  {isSelectionMode && (
+                    <Checkbox
+                      aria-label={`Select ${item.name}`}
+                      checked={isSelected}
+                      onChange={() => onSelect?.()}
+                      onClick={(event) => event.stopPropagation()}
+                      style={{ width: 44, height: 44, display: "flex", alignItems: "center" }}
+                      size="md"
+                    />
+                  )}
+                  <UnstyledButton
+                    onClick={handlePrimaryClick}
+                    onDoubleClick={onOpen}
+                    onFocus={onPrimaryActionFocus}
+                    onKeyDown={onPrimaryActionKeyDown}
+                    ref={primaryActionRef}
+                    role="option"
+                    aria-selected={isSelected}
+                    tabIndex={primaryActionTabIndex}
+                    aria-label={`${isSelectionMode ? "Select" : "Open"} ${typeLabel.toLocaleLowerCase()} ${item.name}`}
+                    style={{
+                      display: "block",
+                      flex: 1,
+                      minWidth: 0,
+                      borderRadius: 4,
+                      padding: "8px 10px",
+                      textAlign: "left",
+                    }}
+                  >
+                    <Group wrap="nowrap" gap="md">
+                      <Group gap="xs" wrap="nowrap" style={{ flex: 1, minWidth: 0 }}>
+                        {isFolder ? (
+                          <FiFolder size={17} color="var(--mantine-color-blue-5)" />
+                        ) : (
+                          <FiVideo size={17} />
+                        )}
+                        {folderName}
+                      </Group>
+                      <Text size="sm" c="dimmed" w={90}>
+                        {typeLabel}
+                      </Text>
+                      <Text size="sm" c="dimmed" w={80}>
+                        {item.size_bytes === undefined ? "-" : `${item.size_bytes} B`}
+                      </Text>
+                      <Text size="sm" c="dimmed" w={110}>
+                        {formatDate(item.updated_at)}
+                      </Text>
+                    </Group>
+                  </UnstyledButton>
+                </>
+              )}
+              {!isEditingFolder && actions}
+            </Group>
+          </Group>
+        </Menu.ContextMenu>
+        <Menu.Dropdown
+          styles={{
+            dropdown: { maxHeight: 320, overflowY: "auto" },
+          }}
+        >
+          {contextMenuContent}
+        </Menu.Dropdown>
+      </Menu>
     );
   }
 
   return (
-    <Box style={{ position: "relative" }}>
-      {isEditingFolder ? (
-        <Box p="xs">
-          <FiFolder size={46} color="var(--mantine-color-blue-5)" strokeWidth={1.2} />
-          {folderName}
-        </Box>
-      ) : (
-        <>
-          <UnstyledButton
-            onClick={onOpen}
-            onFocus={onPrimaryActionFocus}
-            onKeyDown={onPrimaryActionKeyDown}
-            ref={primaryActionRef}
-            role="option"
-            aria-selected={isFocused}
-            tabIndex={primaryActionTabIndex}
-            aria-label={`Open ${typeLabel.toLocaleLowerCase()} ${item.name}`}
-            style={{ width: "100%", textAlign: "left", borderRadius: 6, padding: 8 }}
-          >
-            <Box
-              mb="xs"
-              style={{
-                width: "100%",
-                aspectRatio: "16 / 9",
-                display: "flex",
-                justifyContent: "center",
-                alignItems: "center",
-                overflow: "hidden",
-                borderRadius: 4,
-                background: "var(--mantine-color-default-border)",
-              }}
-            >
-              {isFolder ? (
-                <FiFolder size={46} color="var(--mantine-color-blue-5)" strokeWidth={1.2} />
-              ) : (
-                <Image src={getVideoThumbnailUrl(item.id)} alt="" w="100%" h="100%" fit="cover" />
-              )}
+    <Menu
+      opened={contextMenuOpened}
+      onChange={setContextMenuOpened}
+      position="bottom-start"
+      withinPortal
+      returnFocus
+      loop
+      styles={{ item: { minHeight: 44 } }}
+    >
+      <Menu.ContextMenu longPressDelay={500}>
+        <Box
+          style={{
+            position: "relative",
+            borderRadius: 6,
+            background: isSelected ? "var(--mantine-color-blue-light)" : undefined,
+            outline: isSelected ? "1px solid var(--mantine-color-blue-5)" : undefined,
+            boxShadow: isFocused ? "0 0 0 2px var(--mantine-color-blue-6)" : undefined,
+            opacity: isCut ? 0.5 : undefined,
+          }}
+          onContextMenu={(event) => {
+            onContextMenu?.(event);
+            event.stopPropagation();
+          }}
+        >
+          {isEditingFolder ? (
+            <Box p="xs">
+              <FiFolder size={46} color="var(--mantine-color-blue-5)" strokeWidth={1.2} />
+              {folderName}
             </Box>
-            {folderName}
-            <Text size="xs" c="dimmed">
-              {isFolder ? "Folder" : formatDate(item.updated_at)}
-            </Text>
-          </UnstyledButton>
-          <Box style={{ position: "absolute", top: 8, right: 8 }}>{actions}</Box>
-        </>
-      )}
-    </Box>
+          ) : (
+            <>
+              {isSelectionMode && (
+                <Checkbox
+                  aria-label={`Select ${item.name}`}
+                  checked={isSelected}
+                  onChange={() => onSelect?.()}
+                  onClick={(event) => event.stopPropagation()}
+                  style={{
+                    position: "absolute",
+                    top: 8,
+                    left: 8,
+                    zIndex: 1,
+                    width: 44,
+                    height: 44,
+                    display: "flex",
+                    alignItems: "center",
+                  }}
+                  size="md"
+                />
+              )}
+              <UnstyledButton
+                onClick={handlePrimaryClick}
+                onDoubleClick={onOpen}
+                onFocus={onPrimaryActionFocus}
+                onKeyDown={onPrimaryActionKeyDown}
+                ref={primaryActionRef}
+                role="option"
+                aria-selected={isSelected}
+                tabIndex={primaryActionTabIndex}
+                aria-label={`${isSelectionMode ? "Select" : "Open"} ${typeLabel.toLocaleLowerCase()} ${item.name}`}
+                style={{ width: "100%", textAlign: "left", borderRadius: 6, padding: 8 }}
+              >
+                <Box
+                  mb="xs"
+                  style={{
+                    width: "100%",
+                    aspectRatio: "16 / 9",
+                    display: "flex",
+                    justifyContent: "center",
+                    alignItems: "center",
+                    overflow: "hidden",
+                    borderRadius: 4,
+                    background: "var(--mantine-color-default-border)",
+                  }}
+                >
+                  {isFolder ? (
+                    <FiFolder size={46} color="var(--mantine-color-blue-5)" strokeWidth={1.2} />
+                  ) : (
+                    <Image
+                      src={getVideoThumbnailUrl(item.id)}
+                      alt=""
+                      w="100%"
+                      h="100%"
+                      fit="cover"
+                    />
+                  )}
+                </Box>
+                {folderName}
+                <Text size="xs" c="dimmed">
+                  {isFolder ? "Folder" : formatDate(item.updated_at)}
+                </Text>
+              </UnstyledButton>
+              <Box style={{ position: "absolute", top: 8, right: 8 }}>{actions}</Box>
+            </>
+          )}
+        </Box>
+      </Menu.ContextMenu>
+      <Menu.Dropdown
+        styles={{
+          dropdown: { maxHeight: 320, overflowY: "auto" },
+        }}
+      >
+        {contextMenuContent}
+      </Menu.Dropdown>
+    </Menu>
   );
 }

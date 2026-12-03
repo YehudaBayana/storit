@@ -168,6 +168,7 @@ export function useBatchMoveItems() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
       queryClient.invalidateQueries({ queryKey: videoKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }

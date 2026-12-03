@@ -6,6 +6,7 @@ import {
   Badge,
   Box,
   Group,
+  Menu,
   Skeleton,
   Stack,
   Text,
@@ -22,6 +23,7 @@ interface LibrarySidebarProps {
   currentPathIds: string[];
   onNavigate: (folderId: string | null) => void;
   onOpenTrash: () => void;
+  onCreateFolderInsideRoot: (rootFolderId: string) => void;
 }
 
 export function LibrarySidebar({
@@ -29,6 +31,7 @@ export function LibrarySidebar({
   currentPathIds,
   onNavigate,
   onOpenTrash,
+  onCreateFolderInsideRoot,
 }: LibrarySidebarProps) {
   const queryClient = useQueryClient();
   const treeQuery = useLibraryFolderTree(undefined, 2);
@@ -38,6 +41,7 @@ export function LibrarySidebar({
   const [loadedParents, setLoadedParents] = useState<Set<string>>(new Set());
   const [failedParents, setFailedParents] = useState<Set<string>>(new Set());
   const [loadingParents, setLoadingParents] = useState<Set<string>>(new Set());
+  const [rootContextMenuOpened, setRootContextMenuOpened] = useState(false);
   const [focusedTreeNode, setFocusedTreeNode] = useState<{
     folderId: string | null;
     nodeId: string;
@@ -79,6 +83,19 @@ export function LibrarySidebar({
     appendVisibleNodes(null);
     return visibleNodes;
   }, [expandedTreeNodes, treeNodes]);
+
+  useEffect(() => {
+    if (!rootContextMenuOpened) return;
+    const closeRootContextMenu = () => setRootContextMenuOpened(false);
+    window.addEventListener("scroll", closeRootContextMenu, true);
+    window.addEventListener("resize", closeRootContextMenu);
+    window.addEventListener("blur", closeRootContextMenu);
+    return () => {
+      window.removeEventListener("scroll", closeRootContextMenu, true);
+      window.removeEventListener("resize", closeRootContextMenu);
+      window.removeEventListener("blur", closeRootContextMenu);
+    };
+  }, [rootContextMenuOpened]);
 
   useEffect(() => {
     if (!treeQuery.data || !currentPathKey) return;
@@ -253,51 +270,117 @@ export function LibrarySidebar({
               <FiChevronRight size={14} />
             )}
           </Box>
-          <UnstyledButton
-            role="treeitem"
-            aria-label={node.name}
-            aria-level={depth + 1}
-            aria-expanded={node.hasChildren ? isExpanded : undefined}
-            aria-selected={
-              node.depth === 0 ? currentFolderId === null : currentFolderId === node.id
-            }
-            onClick={() => onNavigate(node.depth === 0 ? null : node.id)}
-            onFocus={() => setFocusedTreeNode({ folderId: currentFolderId, nodeId: node.id })}
-            onKeyDown={(event) => handleTreeItemKeyDown(event, node)}
-            ref={(element) => {
-              if (element) treeNodeRefs.current.set(node.id, element);
-              else treeNodeRefs.current.delete(node.id);
-            }}
-            tabIndex={activeTreeNodeId === node.id ? 0 : -1}
-            aria-current={
-              node.depth === 0
-                ? currentFolderId === null
-                  ? "page"
-                  : undefined
-                : currentFolderId === node.id
-                  ? "page"
-                  : undefined
-            }
-            style={{
-              flex: 1,
-              minWidth: 0,
-              borderRadius: 4,
-              padding: "6px 8px",
-              textAlign: "left",
-              cursor: "pointer",
-              background:
-                (node.depth === 0 && currentFolderId === null) || currentFolderId === node.id
-                  ? "var(--mantine-color-blue-light)"
-                  : undefined,
-            }}
-          >
-            <Group gap="xs" wrap="nowrap">
-              <FiFolder size={14} />
-              <Text size="sm" truncate>
-                {node.name}
-              </Text>
-            </Group>
-          </UnstyledButton>
+          {node.depth === 0 ? (
+            <Menu
+              opened={rootContextMenuOpened}
+              onChange={setRootContextMenuOpened}
+              position="bottom-start"
+              withinPortal
+              returnFocus
+              loop
+              styles={{ item: { minHeight: 44 } }}
+            >
+              <Menu.ContextMenu>
+                <UnstyledButton
+                  role="treeitem"
+                  aria-label={node.name}
+                  aria-level={depth + 1}
+                  aria-expanded={node.hasChildren ? isExpanded : undefined}
+                  aria-selected={currentFolderId === null}
+                  onClick={() => onNavigate(null)}
+                  onFocus={() => setFocusedTreeNode({ folderId: currentFolderId, nodeId: node.id })}
+                  onKeyDown={(event) => {
+                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                      event.preventDefault();
+                      const itemBounds = event.currentTarget.getBoundingClientRect();
+                      event.currentTarget.dispatchEvent(
+                        new MouseEvent("contextmenu", {
+                          bubbles: true,
+                          cancelable: true,
+                          clientX: itemBounds.left + itemBounds.width / 2,
+                          clientY: itemBounds.top + itemBounds.height / 2,
+                        }),
+                      );
+                      return;
+                    }
+                    handleTreeItemKeyDown(event, node);
+                  }}
+                  ref={(element) => {
+                    if (element) treeNodeRefs.current.set(node.id, element);
+                    else treeNodeRefs.current.delete(node.id);
+                  }}
+                  tabIndex={activeTreeNodeId === node.id ? 0 : -1}
+                  aria-current={currentFolderId === null ? "page" : undefined}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    borderRadius: 4,
+                    padding: "6px 8px",
+                    textAlign: "left",
+                    cursor: "pointer",
+                    background:
+                      currentFolderId === null ? "var(--mantine-color-blue-light)" : undefined,
+                  }}
+                >
+                  <Group gap="xs" wrap="nowrap">
+                    <FiFolder size={14} />
+                    <Text size="sm" truncate>
+                      {node.name}
+                    </Text>
+                  </Group>
+                </UnstyledButton>
+              </Menu.ContextMenu>
+              <Menu.Dropdown styles={{ dropdown: { maxHeight: 320, overflowY: "auto" } }}>
+                <Menu.Item onClick={() => onNavigate(null)}>Open</Menu.Item>
+                <Menu.Item onClick={() => onCreateFolderInsideRoot(node.id)}>
+                  New Folder Inside
+                </Menu.Item>
+                <Menu.Item disabled title="The root folder cannot be moved.">
+                  Move to...
+                </Menu.Item>
+                <Menu.Item disabled title="The root folder cannot be renamed.">
+                  Rename
+                </Menu.Item>
+                <Menu.Item disabled title="The root folder cannot be moved to Trash.">
+                  Move to Trash
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          ) : (
+            <UnstyledButton
+              role="treeitem"
+              aria-label={node.name}
+              aria-level={depth + 1}
+              aria-expanded={node.hasChildren ? isExpanded : undefined}
+              aria-selected={currentFolderId === node.id}
+              onClick={() => onNavigate(node.id)}
+              onFocus={() => setFocusedTreeNode({ folderId: currentFolderId, nodeId: node.id })}
+              onKeyDown={(event) => handleTreeItemKeyDown(event, node)}
+              ref={(element) => {
+                if (element) treeNodeRefs.current.set(node.id, element);
+                else treeNodeRefs.current.delete(node.id);
+              }}
+              tabIndex={activeTreeNodeId === node.id ? 0 : -1}
+              aria-current={currentFolderId === node.id ? "page" : undefined}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                borderRadius: 4,
+                padding: "6px 8px",
+                textAlign: "left",
+                cursor: "pointer",
+                background:
+                  currentFolderId === node.id ? "var(--mantine-color-blue-light)" : undefined,
+              }}
+            >
+              <Group gap="xs" wrap="nowrap">
+                <FiFolder size={14} />
+                <Text size="sm" truncate>
+                  {node.name}
+                </Text>
+              </Group>
+            </UnstyledButton>
+          )}
           {node.childCount > 0 && (
             <Text size="xs" c="dimmed" pr={4}>
               {node.childCount}

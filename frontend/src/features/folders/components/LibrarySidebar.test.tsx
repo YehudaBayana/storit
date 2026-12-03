@@ -29,6 +29,7 @@ function renderSidebar(
   currentFolderId: string | null,
   currentPathIds: string[],
   onNavigate = jest.fn(),
+  onCreateFolderInsideRoot = jest.fn(),
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
@@ -43,6 +44,7 @@ function renderSidebar(
         currentPathIds={currentPathIds}
         onNavigate={onNavigate}
         onOpenTrash={jest.fn()}
+        onCreateFolderInsideRoot={onCreateFolderInsideRoot}
       />
     </QueryClientProvider>,
   );
@@ -81,5 +83,18 @@ describe("LibrarySidebar", () => {
     fireEvent.keyDown(childTreeItem, { key: "ArrowLeft" });
 
     expect(document.activeElement).toBe(rootTreeItem);
+  });
+
+  it("opens the root context menu and starts creating a folder in the root", async () => {
+    const onCreateFolderInsideRoot = jest.fn();
+    renderSidebar(null, [], jest.fn(), onCreateFolderInsideRoot);
+
+    fireEvent.contextMenu(screen.getByRole("treeitem", { name: "My Library" }), {
+      clientX: 40,
+      clientY: 40,
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New Folder Inside" }));
+
+    expect(onCreateFolderInsideRoot).toHaveBeenCalledWith("root");
   });
 });

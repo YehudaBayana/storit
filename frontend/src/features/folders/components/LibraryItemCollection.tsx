@@ -1,7 +1,7 @@
 "use client";
 
 import { Box, Group, Stack, Text } from "@mantine/core";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 import type { LibraryViewMode } from "../utils/libraryBrowse";
 import { LibraryItemCard } from "./LibraryItemCard";
@@ -16,6 +16,9 @@ interface LibraryItemCollectionProps {
   currentFolderName: string;
   focusedItemId: string | null;
   activeFocusedItemId: string | null;
+  selectedItemIds: Set<string>;
+  cutItemIds: Set<string>;
+  isSelectionMode: boolean;
   folderEditor: LibraryFolderEditorState | null;
   mutationName: string;
   maxNameLength: number;
@@ -29,6 +32,10 @@ interface LibraryItemCollectionProps {
   onRenameSubmit: () => void;
   onEditCancel: () => void;
   onOpen: (item: LibraryBrowseItem) => void;
+  onSelect: (item: LibraryBrowseItem, event?: MouseEvent) => void;
+  onClearSelection: () => void;
+  onContextMenu: (item: LibraryBrowseItem) => void;
+  renderContextMenu: (item: LibraryBrowseItem) => ReactNode;
   onRename: (item: LibraryBrowseItem) => void;
   onMove: (item: LibraryBrowseItem) => void;
   onTrash: (item: LibraryBrowseItem) => void;
@@ -40,6 +47,9 @@ export function LibraryItemCollection({
   currentFolderName,
   focusedItemId,
   activeFocusedItemId,
+  selectedItemIds,
+  cutItemIds,
+  isSelectionMode,
   folderEditor,
   mutationName,
   maxNameLength,
@@ -53,6 +63,10 @@ export function LibraryItemCollection({
   onRenameSubmit,
   onEditCancel,
   onOpen,
+  onSelect,
+  onClearSelection,
+  onContextMenu,
+  renderContextMenu,
   onRename,
   onMove,
   onTrash,
@@ -68,10 +82,16 @@ export function LibraryItemCollection({
           item={item}
           viewMode={viewMode}
           isFocused={focusedItemId === item.id}
+          isSelected={selectedItemIds.has(item.id)}
+          isCut={cutItemIds.has(item.id)}
+          isSelectionMode={isSelectionMode}
           primaryActionRef={(element) => onSetItemRef(item.id, element)}
           primaryActionTabIndex={activeFocusedItemId === item.id ? 0 : -1}
           onPrimaryActionFocus={() => onFocusItem(item)}
           onPrimaryActionKeyDown={(event) => onItemKeyDown(event, item)}
+          onSelect={(event) => onSelect(item, event)}
+          onContextMenu={() => onContextMenu(item)}
+          contextMenuContent={renderContextMenu(item)}
           isEditingFolder={isEditingItem}
           editValue={mutationName}
           maxNameLength={maxNameLength}
@@ -80,9 +100,7 @@ export function LibraryItemCollection({
           onEditValueChange={onEditValueChange}
           onEditSubmit={isPendingFolder ? onCreateSubmit : onRenameSubmit}
           onEditCancel={onEditCancel}
-          onOpen={() => {
-            if (!isPendingFolder) onOpen(item);
-          }}
+          onOpen={() => !isPendingFolder && onOpen(item)}
           onRename={() => onRename(item)}
           onMove={() => onMove(item)}
           onTrash={() => onTrash(item)}
@@ -90,13 +108,17 @@ export function LibraryItemCollection({
       </Box>
     );
   };
+  const clearSelectionFromBackground = (event: MouseEvent<HTMLElement>) => {
+    if (event.target === event.currentTarget) onClearSelection();
+  };
 
   if (viewMode === "grid") {
     return (
       <Box
         role="listbox"
         aria-label={`${currentFolderName} contents`}
-        aria-multiselectable={false}
+        aria-multiselectable
+        onClick={clearSelectionFromBackground}
         style={{
           display: "grid",
           gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
@@ -109,7 +131,7 @@ export function LibraryItemCollection({
   }
 
   return (
-    <Stack gap={0}>
+    <Stack gap={0} onClick={clearSelectionFromBackground}>
       <Group wrap="nowrap" gap="md" px={10} pb="xs">
         <Text size="xs" fw={700} c="dimmed" style={{ flex: 1 }}>
           NAME
@@ -127,8 +149,9 @@ export function LibraryItemCollection({
       <Stack
         role="listbox"
         aria-label={`${currentFolderName} contents`}
-        aria-multiselectable={false}
+        aria-multiselectable
         gap={0}
+        onClick={clearSelectionFromBackground}
       >
         {items.map(renderItem)}
       </Stack>

@@ -8,6 +8,7 @@ import { LibraryMoveDestinationTree } from "./LibraryMoveDestinationTree";
 
 interface LibraryMoveDialogProps {
   item: LibraryBrowseItem | null;
+  itemCount: number;
   sourcePath: string;
   nodes: FolderTreeNode[];
   capabilities: LibraryCapabilities | undefined;
@@ -29,6 +30,7 @@ interface LibraryMoveDialogProps {
 
 export function LibraryMoveDialog({
   item,
+  itemCount,
   sourcePath,
   nodes,
   capabilities,
@@ -48,7 +50,11 @@ export function LibraryMoveDialog({
   onOpenDestinationFolderEditor,
 }: LibraryMoveDialogProps) {
   return (
-    <Modal opened={item !== null} onClose={onClose} title="Move item">
+    <Modal
+      opened={item !== null}
+      onClose={onClose}
+      title={itemCount > 1 ? `Move ${itemCount} items` : "Move item"}
+    >
       <form onSubmit={onSubmit}>
         <Stack gap="md">
           <Text size="sm" c="dimmed">

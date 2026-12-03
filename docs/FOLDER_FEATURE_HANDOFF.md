@@ -34,17 +34,19 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   keyboard navigation are tested. Main contents now expose listbox/options with
   roving focus, grid/list Arrow/Home/End/Page navigation, Enter/F2 behavior, focus
   recovery after item removal/edit, and polite focus announcements. Focused tests
-  cover navigation and option semantics. Remaining: real selection and batch
-  shortcuts, touch selection/context menus, and virtualization/caching/prefetching.
-  The current card click still opens immediately, so click-to-select and
-  double-click-to-open are not yet implemented.
+  cover navigation and option semantics. Added desktop click/modifier/range selection,
+  capped Select All, selection-aware move/trash/cut/paste actions, mobile Select mode,
+  500 ms touch context menus, item/background/root context menus, and Shift+F10 /
+  Context Menu key support. Focused tests cover selection limits, touch long-press,
+  menus, and the mobile toggle. Remaining: selection-aware Delete/Backspace and
+  keyboard Cut/Paste, then virtualization/caching/prefetching.
 
 ## Risks and verification
 
-- `cd frontend && yarn verify` passes (build, lint, formatting, 9 suites/37 tests).
+- `cd frontend && yarn verify` passes (build, lint, formatting, 11 suites/45 tests).
 - `cd backend && go test ./...` passes.
-- `yarn test-server` is blocked before running Docker/tests because Yarn parses
-  `${DB_URL/@postgres:/@127.0.0.1:}` as invalid interpolation.
+- `yarn test-server` remains blocked before Docker/tests: Yarn fails parsing the
+  `${DB_URL/@postgres:/@127.0.0.1:}` interpolation.
 - Focused Trash integration assertions remain unverified; the prior run could not
   authenticate to local PostgreSQL as `postgres`.
 - Undo rename/move checks server versions; undoing folder creation first verifies
@@ -62,8 +64,9 @@ Historical implementation phases: Browse UI, mutations, Trash, interactions, and
 undo-toast polish are implemented; Trash integration verification is pending.
 Spec Phase 4 (Polish/accessibility) is still in progress as noted above.
 
-Next action: implement the next Phase 4 slice for touch selection and context menus;
-the `yarn test-server` interpolation blocker needs a separate fix.
+Next action: implement selection-aware Delete/Backspace and keyboard Cut/Paste, then
+continue Phase 4 virtualization/caching/prefetching; the server-command interpolation
+blocker remains separate.
 
 ## Agent method
 

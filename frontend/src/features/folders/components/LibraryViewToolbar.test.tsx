@@ -1,0 +1,31 @@
+import { describe, expect, it, jest } from "@jest/globals";
+import { fireEvent, render, screen } from "@/test-utils";
+import { LibraryViewToolbar } from "./LibraryViewToolbar";
+
+describe("LibraryViewToolbar", () => {
+  it("exposes a touch selection-mode toggle on mobile", () => {
+    const onToggleSelectionMode = jest.fn();
+    render(
+      <LibraryViewToolbar
+        breadcrumbs={[{ id: null, name: "My Library" }]}
+        isMobile
+        isSelectionMode={false}
+        searchValue=""
+        preferences={{ viewMode: "grid", sortOption: "name-asc", foldersFirst: true }}
+        onNavigate={jest.fn()}
+        onOpenMobileSidebar={jest.fn()}
+        onToggleSelectionMode={onToggleSelectionMode}
+        onStartCreateFolder={jest.fn()}
+        onSearchChange={jest.fn()}
+        onSortChange={jest.fn()}
+        onToggleFoldersFirst={jest.fn()}
+        onViewModeChange={jest.fn()}
+      />,
+    );
+
+    const selectButton = screen.getByRole("button", { name: "Select" });
+    expect(selectButton.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(selectButton);
+    expect(onToggleSelectionMode).toHaveBeenCalledTimes(1);
+  });
+});

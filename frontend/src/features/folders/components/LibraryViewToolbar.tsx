@@ -23,10 +23,12 @@ export interface LibraryBreadcrumb {
 interface LibraryViewToolbarProps {
   breadcrumbs: LibraryBreadcrumb[];
   isMobile: boolean;
+  isSelectionMode: boolean;
   searchValue: string;
   preferences: LibraryPreferences;
   onNavigate: (folderId: string | null) => void;
   onOpenMobileSidebar: () => void;
+  onToggleSelectionMode: () => void;
   onStartCreateFolder: () => void;
   onSearchChange: (value: string) => void;
   onSortChange: (sortOption: LibrarySortOption) => void;
@@ -37,10 +39,12 @@ interface LibraryViewToolbarProps {
 export function LibraryViewToolbar({
   breadcrumbs,
   isMobile,
+  isSelectionMode,
   searchValue,
   preferences,
   onNavigate,
   onOpenMobileSidebar,
+  onToggleSelectionMode,
   onStartCreateFolder,
   onSearchChange,
   onSortChange,
@@ -86,6 +90,16 @@ export function LibraryViewToolbar({
         ))}
       </Group>
       <Group px="md" py="sm" gap="sm" wrap="wrap" align="center">
+        {isMobile && (
+          <Button
+            variant={isSelectionMode ? "light" : "default"}
+            h={44}
+            aria-pressed={isSelectionMode}
+            onClick={onToggleSelectionMode}
+          >
+            {isSelectionMode ? "Done selecting" : "Select"}
+          </Button>
+        )}
         <Button leftSection={<FiFolderPlus size={16} />} onClick={onStartCreateFolder}>
           New folder
         </Button>
