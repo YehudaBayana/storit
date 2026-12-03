@@ -20,7 +20,7 @@ Read this before changing anything under `frontend/`. All UI in Storit is built 
 
 4. **Code Structure & Modular Design**:
 
-- Keep files small and modular. Extract state management, event listeners, and data fetching into custom hooks. Split complex view rendering into focused, reusable subcomponents.
+- Never let components become long, monolithic files; keep them single-purpose and extract stateful logic into hooks, UI sections into reusable components, and shared pure logic into utilities.
 
 5. **Verification after changes**:
 

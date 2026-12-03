@@ -1,18 +1,6 @@
 "use client";
 import React, { useState, useMemo } from "react";
-import {
-  Text,
-  Stack,
-  Box,
-  Group,
-  Overlay,
-  Center,
-  Modal,
-  Button,
-  Select,
-  TextInput,
-  Menu,
-} from "@mantine/core";
+import { Text, Stack, Box, Group, Overlay, Center, Button, Menu } from "@mantine/core";
 import { Dropzone, MIME_TYPES } from "@mantine/dropzone";
 import { useRouter, useSearchParams, useParams } from "next/navigation";
 import {
@@ -32,7 +20,8 @@ import {
 import { getFolderContents, LibraryItem } from "../api/folders";
 import { useGetCurrentUser } from "@/features/auth/query/useAuth";
 import { useToastStore } from "@/store/useToastStore";
-import { LibraryItemTile } from "./LibraryItemTile";
+import { FolderItemCollection } from "./FolderItemCollection";
+import { FolderMoveAndTrashDialogs } from "./FolderMoveAndTrashDialogs";
 import { useVideoPlayerStore } from "@/store/useVideoPlayerStore";
 import { FolderBreadcrumbsHeader } from "./FolderBreadcrumbsHeader";
 import { CreateFolderModal } from "./CreateFolderModal";
@@ -42,9 +31,7 @@ import { useFolderKeyboardShortcuts } from "../hooks/useFolderKeyboardShortcuts"
 import { useFolderUpload } from "../hooks/useFolderUpload";
 import { useFolderBreadcrumbs } from "../hooks/useFolderBreadcrumbs";
 import { useFolderUndo } from "../hooks/useFolderUndo";
-import { FiFolder } from "react-icons/fi";
-
-const trashTypedConfirmationItemLimit = 1000;
+import { useFolderSelection } from "../hooks/useFolderSelection";
 
 export function FolderView() {
   const router = useRouter();
@@ -62,8 +49,6 @@ export function FolderView() {
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [renameFolderID, setRenameFolderID] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [selectedIDs, setSelectedIDs] = useState<Set<string>>(new Set());
-  const [cutIDs, setCutIDs] = useState<Set<string>>(new Set());
   // Move modal state at the view level
   const [moveItem, setMoveItem] = useState<LibraryItem | null>(null);
   const [targetFolderId, setTargetFolderId] = useState<string | null>(null);
@@ -71,20 +56,9 @@ export function FolderView() {
   const [emptyTrashConfirmOpen, setEmptyTrashConfirmOpen] = useState(false);
   const [confirmationText, setConfirmationText] = useState("");
   const [inlineFolder, setInlineFolder] = useState<{ id: string; name: string } | null>(null);
-  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
 
   const showToast = useToastStore((state) => state.success);
   const showErrorToast = useToastStore((state) => state.error);
-
-  // Track previous folder/trash state to reset selection during render if changed
-  const [prevFolderState, setPrevFolderState] = useState({ currentFolderID, viewTrash });
-  if (
-    prevFolderState.currentFolderID !== currentFolderID ||
-    prevFolderState.viewTrash !== viewTrash
-  ) {
-    setPrevFolderState({ currentFolderID, viewTrash });
-    setSelectedIDs(new Set());
-  }
 
   const { data: foldersData } = useFolders();
   const { data: contentsData, isLoading } = useFolderContents(viewTrash ? null : currentFolderID);
@@ -112,6 +86,8 @@ export function FolderView() {
     );
   }, [rawItems]);
   const trashItemCount = trashItemCountQuery.data ?? 0;
+  const { selectedIDs, setSelectedIDs, cutIDs, setCutIDs, handleContextSelect, selectItem } =
+    useFolderSelection(items, currentFolderID, viewTrash);
 
   const uploadHook = useFolderUpload(currentFolderID);
 
@@ -189,27 +165,6 @@ export function FolderView() {
     );
   };
 
-  const toggleSelect = (id: string) => {
-    setSelectedIDs((currentSelection) => {
-      const nextSelection = new Set(currentSelection);
-      if (nextSelection.has(id)) {
-        nextSelection.delete(id);
-      } else {
-        nextSelection.add(id);
-      }
-      return nextSelection;
-    });
-  };
-
-  const handleContextSelect = (item: LibraryItem) => {
-    setSelectedIDs((currentSelection) => {
-      if (currentSelection.has(item.id)) {
-        return new Set(currentSelection);
-      }
-      return new Set([item.id]);
-    });
-  };
-
   const handleBatchTrash = () => {
     const selectedItems = items
       .filter((item) => selectedIDs.has(item.id))
@@ -274,36 +229,6 @@ export function FolderView() {
       }
     },
   });
-
-  const selectItem = (id: string, event: React.MouseEvent) => {
-    event.stopPropagation();
-    if (event.shiftKey) {
-      const anchorIndex = selectionAnchorId
-        ? items.findIndex((item) => item.id === selectionAnchorId)
-        : 0;
-      const targetIndex = items.findIndex((item) => item.id === id);
-      if (anchorIndex >= 0 && targetIndex >= 0) {
-        const rangeStart = Math.min(anchorIndex, targetIndex);
-        const rangeEnd = Math.max(anchorIndex, targetIndex);
-        setSelectedIDs(
-          new Set(
-            items
-              .slice(rangeStart, rangeEnd + 1)
-              .slice(0, 100)
-              .map((item) => item.id),
-          ),
-        );
-      }
-      return;
-    }
-    if (event.metaKey || event.ctrlKey) {
-      toggleSelect(id);
-      setSelectionAnchorId(id);
-      return;
-    }
-    setSelectedIDs(new Set([id]));
-    setSelectionAnchorId(id);
-  };
 
   const navigateToFolder = (folderId: string | null) => {
     if (folderId === currentFolderID && !viewTrash) {
@@ -448,6 +373,33 @@ export function FolderView() {
 
   const pathSegments = viewTrash ? [{ id: null, name: "Trash" }] : computedBreadcrumbs;
 
+  const handlePermanentDelete = () => {
+    if (!permanentItem?.trashBatchId) return;
+    permanentDeleteMut.mutate(
+      { batchId: permanentItem.trashBatchId, confirmationText },
+      {
+        onSuccess: () => {
+          setPermanentItem(null);
+          setConfirmationText("");
+          showToast("Trash item permanently deleted");
+        },
+        onError: (error) =>
+          showErrorToast(error.message || "Couldn't permanently delete this batch."),
+      },
+    );
+  };
+
+  const handleEmptyTrash = () => {
+    emptyTrashMut.mutate(confirmationText, {
+      onSuccess: () => {
+        setEmptyTrashConfirmOpen(false);
+        setConfirmationText("");
+        showToast("Trash emptied");
+      },
+      onError: (error) => showErrorToast(error.message || "Couldn't empty Trash."),
+    });
+  };
+
   return (
     <>
       <Dropzone.FullScreen
@@ -530,94 +482,68 @@ export function FolderView() {
                 style={{ minHeight: "100%" }}
                 onContextMenu={() => setSelectedIDs(new Set())}
               >
-                <Group gap="xs" align="flex-start">
-                  {inlineFolder && (
-                    <Box w={112} p="xs">
-                      <Stack gap={6} align="center">
-                        <FiFolder size={64} color="var(--mantine-color-blue-5)" />
-                        <TextInput
-                          size="xs"
-                          value={inlineFolder.name}
-                          autoFocus
-                          onFocus={(event) => event.currentTarget.select()}
-                          onChange={(event) =>
-                            setInlineFolder({ ...inlineFolder, name: event.currentTarget.value })
-                          }
-                          onBlur={handleCommitInlineFolder}
-                          onKeyDown={(event) => {
-                            if (event.nativeEvent.isComposing) return;
-                            if (event.key === "Enter") {
-                              event.preventDefault();
-                              handleCommitInlineFolder();
-                            }
-                            if (event.key === "Escape") setInlineFolder(null);
-                          }}
-                        />
-                      </Stack>
-                    </Box>
-                  )}
-                  {items.map((item) => (
-                    <LibraryItemTile
-                      key={item.id}
+                <FolderItemCollection
+                  items={items}
+                  selectedIDs={selectedIDs}
+                  cutIDs={cutIDs}
+                  renameFolderID={renameFolderID}
+                  renameValue={renameValue}
+                  inlineFolder={inlineFolder}
+                  onInlineFolderNameChange={(name) => {
+                    if (inlineFolder) setInlineFolder({ ...inlineFolder, name });
+                  }}
+                  onCommitInlineFolder={handleCommitInlineFolder}
+                  onCancelInlineFolder={() => setInlineFolder(null)}
+                  onRenameValueChange={setRenameValue}
+                  onRenameSubmit={handleRename}
+                  onRenameCancel={() => setRenameFolderID(null)}
+                  onSelect={selectItem}
+                  onContextSelect={handleContextSelect}
+                  onOpen={openItem}
+                  onDropItem={handleDropOnFolder}
+                  renderMenuContent={(item) => (
+                    <FolderItemMenu
                       item={item}
-                      isSelected={selectedIDs.has(item.id)}
-                      isCut={cutIDs.has(item.id)}
-                      isRenaming={renameFolderID === item.id}
-                      renameValue={renameValue}
-                      menuContent={
-                        <FolderItemMenu
-                          item={item}
-                          viewTrash={viewTrash}
-                          folders={foldersData}
-                          onRestore={(itm) =>
-                            restoreItemMut.mutate(
-                              { item_id: itm.id, item_type: itm.type },
-                              {
-                                onSuccess: () => {
-                                  registerUndo(`Restored "${itm.name}"`, async () => {
-                                    await batchTrashMut.mutateAsync([
-                                      {
-                                        type: itm.type === "folder" ? "folder" : "media",
-                                        id: itm.id,
-                                      },
-                                    ]);
-                                  });
-                                },
-                                onError: (error) =>
-                                  showErrorToast(error.message || "Couldn't restore this item."),
-                              },
-                            )
-                          }
-                          onPermanentDelete={(itm) => setPermanentItem(itm)}
-                          onStartRename={(itm) => {
-                            setRenameFolderID(itm.id);
-                            setRenameValue(itm.name);
-                          }}
-                          onDeleteFolder={(itm) => {
-                            if (itm.type === "folder") {
-                              void trashItem(itm);
-                            }
-                          }}
-                          onDeleteVideo={() => {
-                            void trashItem(item);
-                          }}
-                          onMoveTo={handleMoveItemTo}
-                          onOpenMoveModal={(itm) => {
-                            setMoveItem(itm);
-                            setTargetFolderId(itm.parent_id || "root");
-                          }}
-                        />
+                      viewTrash={viewTrash}
+                      folders={foldersData}
+                      onRestore={(trashItem) =>
+                        restoreItemMut.mutate(
+                          { item_id: trashItem.id, item_type: trashItem.type },
+                          {
+                            onSuccess: () => {
+                              registerUndo(`Restored "${trashItem.name}"`, async () => {
+                                await batchTrashMut.mutateAsync([
+                                  {
+                                    type: trashItem.type === "folder" ? "folder" : "media",
+                                    id: trashItem.id,
+                                  },
+                                ]);
+                              });
+                            },
+                            onError: (error) =>
+                              showErrorToast(error.message || "Couldn't restore this item."),
+                          },
+                        )
                       }
-                      onRenameValueChange={setRenameValue}
-                      onRenameSubmit={() => handleRename(item)}
-                      onRenameCancel={() => setRenameFolderID(null)}
-                      onSelect={(event) => selectItem(item.id, event)}
-                      onContextSelect={() => handleContextSelect(item)}
-                      onOpen={() => openItem(item)}
-                      onDropItem={handleDropOnFolder}
+                      onPermanentDelete={(trashItem) => setPermanentItem(trashItem)}
+                      onStartRename={(folder) => {
+                        setRenameFolderID(folder.id);
+                        setRenameValue(folder.name);
+                      }}
+                      onDeleteFolder={(folder) => {
+                        if (folder.type === "folder") void trashItem(folder);
+                      }}
+                      onDeleteVideo={() => {
+                        void trashItem(item);
+                      }}
+                      onMoveTo={handleMoveItemTo}
+                      onOpenMoveModal={(itemToMove) => {
+                        setMoveItem(itemToMove);
+                        setTargetFolderId(itemToMove.parent_id || "root");
+                      }}
                     />
-                  ))}
-                </Group>
+                  )}
+                />
                 {items.length === 0 && !isLoading && (
                   <Text c="dimmed" size="sm" ta="center" py="xl">
                     {viewTrash ? "Trash is empty." : "This folder is empty."}
@@ -682,148 +608,33 @@ export function FolderView() {
           fileSelected={Boolean(uploadHook.uploadFile)}
         />
 
-        <Modal
-          opened={Boolean(moveItem)}
-          onClose={() => setMoveItem(null)}
-          title={`Move "${moveItem?.name || ""}" to...`}
-          centered
-          onClick={(e) => e.stopPropagation()}
-        >
-          <Stack gap="md">
-            <Select
-              label="Destination Folder"
-              placeholder="Select folder"
-              data={selectData}
-              value={targetFolderId}
-              onChange={setTargetFolderId}
-              leftSection={<FiFolder size={16} />}
-            />
-            <Group justify="end" mt="md">
-              <Button variant="default" onClick={() => setMoveItem(null)}>
-                Cancel
-              </Button>
-              <Button onClick={handleConfirmMove}>Move</Button>
-            </Group>
-          </Stack>
-        </Modal>
-        <Modal
-          opened={Boolean(permanentItem)}
-          onClose={() => {
+        <FolderMoveAndTrashDialogs
+          moveItem={moveItem}
+          targetFolderId={targetFolderId}
+          selectData={selectData}
+          permanentItem={permanentItem}
+          emptyTrashConfirmOpen={emptyTrashConfirmOpen}
+          confirmationText={confirmationText}
+          trashItemCount={trashItemCount}
+          trashItemCountError={trashItemCountQuery.isError}
+          trashItemCountSuccess={trashItemCountQuery.isSuccess}
+          isPermanentDeletePending={permanentDeleteMut.isPending}
+          isEmptyTrashPending={emptyTrashMut.isPending}
+          onTargetFolderChange={setTargetFolderId}
+          onCloseMove={() => setMoveItem(null)}
+          onConfirmMove={handleConfirmMove}
+          onClosePermanentDelete={() => {
             setPermanentItem(null);
             setConfirmationText("");
           }}
-          title="Delete Permanently"
-          centered
-        >
-          <Stack gap="md">
-            <Text size="sm">
-              Permanently delete &quot;{permanentItem?.name}&quot;? This cannot be undone.
-            </Text>
-            {(permanentItem?.trashDetails?.itemCount ?? 0) > trashTypedConfirmationItemLimit && (
-              <TextInput
-                label='Type "DELETE" to confirm'
-                value={confirmationText}
-                onChange={(event) => setConfirmationText(event.currentTarget.value)}
-              />
-            )}
-            <Group justify="flex-end">
-              <Button
-                variant="default"
-                onClick={() => {
-                  setPermanentItem(null);
-                  setConfirmationText("");
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                color="red"
-                loading={permanentDeleteMut.isPending}
-                disabled={
-                  (permanentItem?.trashDetails?.itemCount ?? 0) > trashTypedConfirmationItemLimit &&
-                  confirmationText !== "DELETE"
-                }
-                onClick={() => {
-                  if (!permanentItem?.trashBatchId) return;
-                  permanentDeleteMut.mutate(
-                    {
-                      batchId: permanentItem.trashBatchId,
-                      confirmationText,
-                    },
-                    {
-                      onSuccess: () => {
-                        setPermanentItem(null);
-                        setConfirmationText("");
-                        showToast("Trash item permanently deleted");
-                      },
-                      onError: (error) =>
-                        showErrorToast(error.message || "Couldn't permanently delete this batch."),
-                    },
-                  );
-                }}
-              >
-                Delete Permanently
-              </Button>
-            </Group>
-          </Stack>
-        </Modal>
-        <Modal
-          opened={emptyTrashConfirmOpen}
-          onClose={() => {
+          onCloseEmptyTrash={() => {
             setEmptyTrashConfirmOpen(false);
             setConfirmationText("");
           }}
-          title="Empty Trash"
-          centered
-        >
-          <Stack gap="md">
-            <Text size="sm">Permanently delete all items in Trash? This cannot be undone.</Text>
-            {trashItemCountQuery.isError && (
-              <Text size="sm" c="red">
-                Couldn&apos;t confirm the Trash size. Try refreshing before emptying it.
-              </Text>
-            )}
-            {trashItemCount > trashTypedConfirmationItemLimit && (
-              <TextInput
-                label='Type "DELETE" to confirm'
-                value={confirmationText}
-                onChange={(event) => setConfirmationText(event.currentTarget.value)}
-              />
-            )}
-            <Group justify="flex-end">
-              <Button
-                variant="default"
-                onClick={() => {
-                  setEmptyTrashConfirmOpen(false);
-                  setConfirmationText("");
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                color="red"
-                loading={emptyTrashMut.isPending}
-                disabled={
-                  !trashItemCountQuery.isSuccess ||
-                  (trashItemCount > trashTypedConfirmationItemLimit &&
-                    confirmationText !== "DELETE")
-                }
-                onClick={() => {
-                  emptyTrashMut.mutate(confirmationText, {
-                    onSuccess: () => {
-                      setEmptyTrashConfirmOpen(false);
-                      setConfirmationText("");
-                      showToast("Trash emptied");
-                    },
-                    onError: (error) => showErrorToast(error.message || "Couldn't empty Trash."),
-                  });
-                }}
-              >
-                Empty Trash
-              </Button>
-            </Group>
-          </Stack>
-        </Modal>
+          onConfirmationTextChange={setConfirmationText}
+          onConfirmPermanentDelete={handlePermanentDelete}
+          onConfirmEmptyTrash={handleEmptyTrash}
+        />
       </Stack>
     </>
   );

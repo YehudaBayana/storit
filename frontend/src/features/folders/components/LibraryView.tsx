@@ -1,24 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import {
-  ActionIcon,
-  Box,
-  Button,
-  Drawer,
-  Group,
-  Modal,
-  Select,
-  Skeleton,
-  Stack,
-  Switch,
-  Text,
-  TextInput,
-  UnstyledButton,
-} from "@mantine/core";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Box, Button, Drawer, Group, Skeleton, Stack, Text, UnstyledButton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useRouter } from "next/navigation";
-import { FiChevronRight, FiFolderPlus, FiGrid, FiList, FiMenu, FiRefreshCw } from "react-icons/fi";
+import { FiRefreshCw } from "react-icons/fi";
 import type {
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -28,7 +14,6 @@ import { ApiError } from "@/core/http/ApiError";
 import { useGetCurrentUser } from "@/features/auth/query/useAuth";
 import { useToastStore } from "@/store/useToastStore";
 import { LibrarySidebar } from "./LibrarySidebar";
-import { LibraryItemCard } from "./LibraryItemCard";
 import { useBatchTrashItems, useRestoreLibraryItem } from "../query/useFolders";
 import {
   useCreateLibraryFolder,
@@ -42,69 +27,19 @@ import {
 import { getLibraryContents } from "../api/libraryBrowse";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 import { useFolderUndo } from "../hooks/useFolderUndo";
-import { LibraryMoveDestinationTree } from "./LibraryMoveDestinationTree";
+import { LibraryMoveDialog } from "./LibraryMoveDialog";
+import { LibraryItemCollection, type LibraryFolderEditorState } from "./LibraryItemCollection";
+import { LibraryViewToolbar } from "./LibraryViewToolbar";
+import { useLibraryPreferences } from "../hooks/useLibraryPreferences";
 import {
   filterAndSortLibraryItems,
   getServerSort,
   validateFolderName,
-  type LibrarySortOption,
-  type LibraryViewMode,
 } from "../utils/libraryBrowse";
 import { getLibraryItemNavigationIndex } from "../utils/libraryItemNavigation";
 
 interface LibraryViewProps {
   folderId: string | null;
-}
-
-interface LibraryPreferences {
-  viewMode: LibraryViewMode;
-  sortOption: LibrarySortOption;
-  foldersFirst: boolean;
-}
-
-type FolderEditorState =
-  | { kind: "create"; error: string | null; idempotencyKey: string }
-  | { kind: "rename"; item: LibraryBrowseItem; error: string | null };
-
-const defaultPreferences: LibraryPreferences = {
-  viewMode: "grid",
-  sortOption: "name-asc",
-  foldersFirst: true,
-};
-
-const sortOptions = [
-  { value: "name-asc", label: "Name (A-Z)" },
-  { value: "name-desc", label: "Name (Z-A)" },
-  { value: "modified-newest", label: "Modified (newest)" },
-  { value: "modified-oldest", label: "Modified (oldest)" },
-  { value: "created-newest", label: "Created (newest)" },
-  { value: "created-oldest", label: "Created (oldest)" },
-  { value: "size-largest", label: "Size (largest; unavailable)", disabled: true },
-  { value: "size-smallest", label: "Size (smallest; unavailable)", disabled: true },
-];
-const preferenceStorageEvent = "storit-library-preferences-change";
-
-function subscribeToLibraryPreferences(onStoreChange: () => void) {
-  window.addEventListener("storage", onStoreChange);
-  window.addEventListener(preferenceStorageEvent, onStoreChange);
-  return () => {
-    window.removeEventListener("storage", onStoreChange);
-    window.removeEventListener(preferenceStorageEvent, onStoreChange);
-  };
-}
-
-function getServerPreferenceSnapshot() {
-  return null;
-}
-
-function isLibraryPreferences(value: unknown): value is LibraryPreferences {
-  if (!value || typeof value !== "object") return false;
-  const preferences = value as Partial<LibraryPreferences>;
-  return (
-    (preferences.viewMode === "grid" || preferences.viewMode === "list") &&
-    sortOptions.some((option) => option.value === preferences.sortOption) &&
-    typeof preferences.foldersFirst === "boolean"
-  );
 }
 
 function isNotFound(error: unknown) {
@@ -116,31 +51,15 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const currentUserQuery = useGetCurrentUser();
   const registerUndo = useFolderUndo(currentUserQuery.data?.user.id ?? null);
   const isMobile = useMediaQuery("(max-width: 48em)");
-  const preferenceKey = `storit-library-preferences:${currentUserQuery.data?.user.id ?? "default"}`;
-  const lastFolderKey = `storit-library-last-folder:${currentUserQuery.data?.user.id ?? "default"}`;
-  const getPreferenceSnapshot = useCallback(() => {
-    return window.localStorage.getItem(preferenceKey);
-  }, [preferenceKey]);
-  const storedPreferences = useSyncExternalStore(
-    subscribeToLibraryPreferences,
-    getPreferenceSnapshot,
-    getServerPreferenceSnapshot,
+  const { preferences, updatePreferences, lastFolderKey } = useLibraryPreferences(
+    currentUserQuery.data?.user.id,
   );
-  const preferences = useMemo(() => {
-    if (!storedPreferences) return defaultPreferences;
-    try {
-      const parsedPreferences: unknown = JSON.parse(storedPreferences);
-      return isLibraryPreferences(parsedPreferences) ? parsedPreferences : defaultPreferences;
-    } catch {
-      return defaultPreferences;
-    }
-  }, [storedPreferences]);
   const [searchValue, setSearchValue] = useState("");
   const [debouncedSearchValue, setDebouncedSearchValue] = useState("");
   const [sidebarWidth, setSidebarWidth] = useState(240);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [folderEditor, setFolderEditor] = useState<FolderEditorState | null>(null);
+  const [folderEditor, setFolderEditor] = useState<LibraryFolderEditorState | null>(null);
   const [moveItem, setMoveItem] = useState<LibraryBrowseItem | null>(null);
   const [mutationName, setMutationName] = useState("");
   const [targetParentId, setTargetParentId] = useState<string | null>(null);
@@ -403,12 +322,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       return;
     }
     router.push(`/videos/${encodeURIComponent(item.id)}`);
-  };
-
-  const updatePreferences = (update: (current: LibraryPreferences) => LibraryPreferences) => {
-    const updatedPreferences = update(preferences);
-    window.localStorage.setItem(preferenceKey, JSON.stringify(updatedPreferences));
-    window.dispatchEvent(new Event(preferenceStorageEvent));
   };
 
   const startSidebarResize = (event: ReactPointerEvent) => {
@@ -730,97 +643,25 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         gap={0}
         style={{ flex: 1, minWidth: 0, overflow: "auto" }}
       >
-        <Group
-          h={56}
-          px="md"
-          gap="xs"
-          wrap="nowrap"
-          style={{ borderBottom: "1px solid var(--mantine-color-default-border)" }}
-        >
-          {isMobile && (
-            <ActionIcon
-              variant="subtle"
-              aria-label="Open folder navigation"
-              onClick={() => setMobileSidebarOpen(true)}
-            >
-              <FiMenu size={18} />
-            </ActionIcon>
-          )}
-          {visibleBreadcrumbs.map((breadcrumb, index) => (
-            <Group key={breadcrumb.id ?? "root"} gap={4} wrap="nowrap">
-              {index > 0 && <FiChevronRight size={13} />}
-              {breadcrumb.id === "__collapsed" ? (
-                <Text size="sm" c="dimmed" aria-label="Middle folders collapsed">
-                  ...
-                </Text>
-              ) : (
-                <UnstyledButton
-                  onClick={() => navigateToFolder(breadcrumb.id)}
-                  aria-current={index === visibleBreadcrumbs.length - 1 ? "page" : undefined}
-                >
-                  <Text size="sm" fw={index === visibleBreadcrumbs.length - 1 ? 600 : 400} truncate>
-                    {breadcrumb.name}
-                  </Text>
-                </UnstyledButton>
-              )}
-            </Group>
-          ))}
-        </Group>
-
-        <Group px="md" py="sm" gap="sm" wrap="wrap" align="center">
-          <Button leftSection={<FiFolderPlus size={16} />} onClick={startCreateFolder}>
-            New folder
-          </Button>
-          <TextInput
-            aria-label="Search current folder"
-            placeholder="Search this folder"
-            value={searchValue}
-            onChange={(event) => setSearchValue(event.currentTarget.value)}
-            style={{ flex: "1 1 200px", maxWidth: 360 }}
-          />
-          <Select
-            aria-label="Sort library items"
-            data={sortOptions}
-            value={preferences.sortOption}
-            onChange={(value) => {
-              if (!sortOptions.some((option) => option.value === value)) return;
-              updatePreferences((current) => ({
-                ...current,
-                sortOption: value as LibrarySortOption,
-              }));
-            }}
-            w={190}
-            allowDeselect={false}
-          />
-          <Switch
-            label="Folders first"
-            checked={preferences.foldersFirst}
-            onChange={(event) =>
-              updatePreferences((current) => ({
-                ...current,
-                foldersFirst: event.currentTarget.checked,
-              }))
-            }
-          />
-          <Group gap={4}>
-            <ActionIcon
-              variant={preferences.viewMode === "grid" ? "light" : "subtle"}
-              aria-label="Grid view"
-              aria-pressed={preferences.viewMode === "grid"}
-              onClick={() => updatePreferences((current) => ({ ...current, viewMode: "grid" }))}
-            >
-              <FiGrid size={16} />
-            </ActionIcon>
-            <ActionIcon
-              variant={preferences.viewMode === "list" ? "light" : "subtle"}
-              aria-label="List view"
-              aria-pressed={preferences.viewMode === "list"}
-              onClick={() => updatePreferences((current) => ({ ...current, viewMode: "list" }))}
-            >
-              <FiList size={16} />
-            </ActionIcon>
-          </Group>
-        </Group>
+        <LibraryViewToolbar
+          breadcrumbs={visibleBreadcrumbs}
+          isMobile={isMobile}
+          searchValue={searchValue}
+          preferences={preferences}
+          onNavigate={navigateToFolder}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+          onStartCreateFolder={startCreateFolder}
+          onSearchChange={setSearchValue}
+          onSortChange={(sortOption) =>
+            updatePreferences((current) => ({ ...current, sortOption }))
+          }
+          onToggleFoldersFirst={(foldersFirst) =>
+            updatePreferences((current) => ({ ...current, foldersFirst }))
+          }
+          onViewModeChange={(viewMode) =>
+            updatePreferences((current) => ({ ...current, viewMode }))
+          }
+        />
 
         <Box component="main" aria-label="Library contents" px="md" pb="md" style={{ flex: 1 }}>
           <Group justify="space-between" pb="sm">
@@ -898,140 +739,42 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                 </Text>
               )}
             </Stack>
-          ) : preferences.viewMode === "grid" ? (
-            <Box
-              role="listbox"
-              aria-label={`${currentFolderName} contents`}
-              aria-multiselectable={false}
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
-                gap: 16,
-              }}
-            >
-              {visibleItemsWithPendingFolder.map((item) => {
-                const isPendingFolder = item.id === "__creating_folder__";
-                const isRenamingItem =
-                  folderEditor?.kind === "rename" && folderEditor.item.id === item.id;
-                const isEditingItem = isPendingFolder || isRenamingItem;
-                return (
-                  <Box role="presentation" key={item.id} data-library-item-id={item.id}>
-                    <LibraryItemCard
-                      item={item}
-                      viewMode="grid"
-                      isFocused={focusedItemId === item.id}
-                      primaryActionRef={(element) => {
-                        if (element) libraryItemRefs.current.set(item.id, element);
-                        else libraryItemRefs.current.delete(item.id);
-                      }}
-                      primaryActionTabIndex={activeFocusedItemId === item.id ? 0 : -1}
-                      onPrimaryActionFocus={() => {
-                        setFocusedItemId(item.id);
-                        setFocusAnnouncement(
-                          `Selected ${item.item_type === "folder" ? "folder" : "media"} ${item.name}`,
-                        );
-                      }}
-                      onPrimaryActionKeyDown={(event) => handleLibraryItemKeyDown(event, item)}
-                      isEditingFolder={isEditingItem}
-                      editValue={mutationName}
-                      maxNameLength={capabilitiesQuery.data?.maxNameLength ?? 255}
-                      editError={isEditingItem ? (folderEditor?.error ?? null) : null}
-                      isEditPending={
-                        isPendingFolder
-                          ? createFolderMutation.isPending
-                          : isRenamingItem && renameFolderMutation.isPending
-                      }
-                      onEditValueChange={updateFolderName}
-                      onEditSubmit={isPendingFolder ? submitCreateFolder : submitRenameFolder}
-                      onEditCancel={cancelFolderEditor}
-                      onOpen={() => {
-                        if (!isPendingFolder) openItem(item);
-                      }}
-                      onRename={() => {
-                        restoreItemFocusRef.current = item.id;
-                        setMutationName(item.name);
-                        setFolderEditor({ kind: "rename", item, error: null });
-                      }}
-                      onMove={() => openMoveDialog(item)}
-                      onTrash={() => trashLibraryItem(item)}
-                    />
-                  </Box>
-                );
-              })}
-            </Box>
           ) : (
-            <Stack gap={0}>
-              <Group wrap="nowrap" gap="md" px={10} pb="xs">
-                <Text size="xs" fw={700} c="dimmed" style={{ flex: 1 }}>
-                  NAME
-                </Text>
-                <Text size="xs" fw={700} c="dimmed" w={90}>
-                  TYPE
-                </Text>
-                <Text size="xs" fw={700} c="dimmed" w={80}>
-                  SIZE
-                </Text>
-                <Text size="xs" fw={700} c="dimmed" w={110}>
-                  MODIFIED
-                </Text>
-              </Group>
-              <Stack
-                role="listbox"
-                aria-label={`${currentFolderName} contents`}
-                aria-multiselectable={false}
-                gap={0}
-              >
-                {visibleItemsWithPendingFolder.map((item) => {
-                  const isPendingFolder = item.id === "__creating_folder__";
-                  const isRenamingItem =
-                    folderEditor?.kind === "rename" && folderEditor.item.id === item.id;
-                  const isEditingItem = isPendingFolder || isRenamingItem;
-                  return (
-                    <Box role="presentation" key={item.id} data-library-item-id={item.id}>
-                      <LibraryItemCard
-                        item={item}
-                        viewMode="list"
-                        isFocused={focusedItemId === item.id}
-                        primaryActionRef={(element) => {
-                          if (element) libraryItemRefs.current.set(item.id, element);
-                          else libraryItemRefs.current.delete(item.id);
-                        }}
-                        primaryActionTabIndex={activeFocusedItemId === item.id ? 0 : -1}
-                        onPrimaryActionFocus={() => {
-                          setFocusedItemId(item.id);
-                          setFocusAnnouncement(
-                            `Selected ${item.item_type === "folder" ? "folder" : "media"} ${item.name}`,
-                          );
-                        }}
-                        onPrimaryActionKeyDown={(event) => handleLibraryItemKeyDown(event, item)}
-                        isEditingFolder={isEditingItem}
-                        editValue={mutationName}
-                        maxNameLength={capabilitiesQuery.data?.maxNameLength ?? 255}
-                        editError={isEditingItem ? (folderEditor?.error ?? null) : null}
-                        isEditPending={
-                          isPendingFolder
-                            ? createFolderMutation.isPending
-                            : isRenamingItem && renameFolderMutation.isPending
-                        }
-                        onEditValueChange={updateFolderName}
-                        onEditSubmit={isPendingFolder ? submitCreateFolder : submitRenameFolder}
-                        onEditCancel={cancelFolderEditor}
-                        onOpen={() => {
-                          if (!isPendingFolder) openItem(item);
-                        }}
-                        onRename={() => {
-                          restoreItemFocusRef.current = item.id;
-                          setMutationName(item.name);
-                          setFolderEditor({ kind: "rename", item, error: null });
-                        }}
-                        onMove={() => openMoveDialog(item)}
-                        onTrash={() => trashLibraryItem(item)}
-                      />
-                    </Box>
-                  );
-                })}
-              </Stack>
-            </Stack>
+            <LibraryItemCollection
+              items={visibleItemsWithPendingFolder}
+              viewMode={preferences.viewMode}
+              currentFolderName={currentFolderName}
+              focusedItemId={focusedItemId}
+              activeFocusedItemId={activeFocusedItemId}
+              folderEditor={folderEditor}
+              mutationName={mutationName}
+              maxNameLength={capabilitiesQuery.data?.maxNameLength ?? 255}
+              isCreatePending={createFolderMutation.isPending}
+              isRenamePending={renameFolderMutation.isPending}
+              onSetItemRef={(itemId, element) => {
+                if (element) libraryItemRefs.current.set(itemId, element);
+                else libraryItemRefs.current.delete(itemId);
+              }}
+              onFocusItem={(item) => {
+                setFocusedItemId(item.id);
+                setFocusAnnouncement(
+                  `Selected ${item.item_type === "folder" ? "folder" : "media"} ${item.name}`,
+                );
+              }}
+              onItemKeyDown={handleLibraryItemKeyDown}
+              onEditValueChange={updateFolderName}
+              onCreateSubmit={submitCreateFolder}
+              onRenameSubmit={submitRenameFolder}
+              onEditCancel={cancelFolderEditor}
+              onOpen={openItem}
+              onRename={(item) => {
+                restoreItemFocusRef.current = item.id;
+                setMutationName(item.name);
+                setFolderEditor({ kind: "rename", item, error: null });
+              }}
+              onMove={openMoveDialog}
+              onTrash={trashLibraryItem}
+            />
           )}
 
           {contentsQuery.hasNextPage && !hasContentError && (
@@ -1057,90 +800,32 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       >
         {sidebar}
       </Drawer>
-      <Modal opened={moveItem !== null} onClose={() => setMoveItem(null)} title="Move item">
-        <form onSubmit={submitMoveItem}>
-          <Stack gap="md">
-            <Text size="sm" c="dimmed">
-              From {currentPath.map((folder) => folder.name).join(" / ") || "My Library"}
-            </Text>
-            {moveTreeQuery.isError || capabilitiesQuery.isError ? (
-              <Group>
-                <Text size="sm" c="red">
-                  Couldn&apos;t load folders.
-                </Text>
-                <Button
-                  variant="subtle"
-                  onClick={() => {
-                    void moveTreeQuery.refetch();
-                    void capabilitiesQuery.refetch();
-                  }}
-                >
-                  Retry
-                </Button>
-              </Group>
-            ) : moveTreeQuery.isLoading || capabilitiesQuery.isLoading ? (
-              <Skeleton h={240} />
-            ) : (
-              <LibraryMoveDestinationTree
-                nodes={moveTreeQuery.data ?? []}
-                itemId={moveItem?.id ?? ""}
-                currentParentId={moveItem?.folder_id ?? null}
-                itemType={moveItem?.item_type === "folder" ? "folder" : "media"}
-                selectedFolderId={targetParentId}
-                maximumDepth={capabilitiesQuery.data?.maxDepth}
-                maximumItemsPerFolder={capabilitiesQuery.data?.maxItemsPerFolder}
-                onSelect={(selectedFolderId) => {
-                  setTargetParentId(selectedFolderId);
-                  setMoveIdempotencyKey(window.crypto.randomUUID());
-                }}
-              />
-            )}
-            {showDestinationFolderEditor ? (
-              <Group align="end">
-                <TextInput
-                  label="New destination folder"
-                  value={destinationFolderName}
-                  onChange={(event) => setDestinationFolderName(event.currentTarget.value)}
-                  style={{ flex: 1 }}
-                />
-                <Button
-                  variant="light"
-                  loading={createFolderMutation.isPending}
-                  onClick={createDestinationFolder}
-                >
-                  Create
-                </Button>
-              </Group>
-            ) : (
-              <Button
-                variant="subtle"
-                leftSection={<FiFolderPlus size={15} />}
-                onClick={() => setShowDestinationFolderEditor(true)}
-              >
-                Create destination folder
-              </Button>
-            )}
-            <Group justify="flex-end">
-              <Button variant="default" onClick={() => setMoveItem(null)}>
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                loading={moveLibraryItemMutation.isPending}
-                disabled={
-                  !targetParentId ||
-                  moveTreeQuery.isError ||
-                  capabilitiesQuery.isError ||
-                  moveTreeQuery.isLoading ||
-                  capabilitiesQuery.isLoading
-                }
-              >
-                Move
-              </Button>
-            </Group>
-          </Stack>
-        </form>
-      </Modal>
+      <LibraryMoveDialog
+        item={moveItem}
+        sourcePath={currentPath.map((folder) => folder.name).join(" / ") || "My Library"}
+        nodes={moveTreeQuery.data ?? []}
+        capabilities={capabilitiesQuery.data}
+        isLoading={moveTreeQuery.isLoading || capabilitiesQuery.isLoading}
+        hasError={moveTreeQuery.isError || capabilitiesQuery.isError}
+        selectedFolderId={targetParentId}
+        destinationFolderName={destinationFolderName}
+        isDestinationFolderEditorOpen={showDestinationFolderEditor}
+        isCreatePending={createFolderMutation.isPending}
+        isMovePending={moveLibraryItemMutation.isPending}
+        onSubmit={submitMoveItem}
+        onClose={() => setMoveItem(null)}
+        onRetry={() => {
+          void moveTreeQuery.refetch();
+          void capabilitiesQuery.refetch();
+        }}
+        onSelectFolder={(selectedFolderId) => {
+          setTargetParentId(selectedFolderId);
+          setMoveIdempotencyKey(window.crypto.randomUUID());
+        }}
+        onDestinationFolderNameChange={setDestinationFolderName}
+        onCreateDestinationFolder={createDestinationFolder}
+        onOpenDestinationFolderEditor={() => setShowDestinationFolderEditor(true)}
+      />
     </Group>
   );
 }

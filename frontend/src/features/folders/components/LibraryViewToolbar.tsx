@@ -1,0 +1,136 @@
+"use client";
+
+import {
+  ActionIcon,
+  Button,
+  Group,
+  Select,
+  Switch,
+  Text,
+  TextInput,
+  UnstyledButton,
+} from "@mantine/core";
+import { FiChevronRight, FiFolderPlus, FiGrid, FiList, FiMenu } from "react-icons/fi";
+import type { LibraryPreferences } from "../hooks/useLibraryPreferences";
+import { librarySortOptions } from "../hooks/useLibraryPreferences";
+import type { LibrarySortOption } from "../utils/libraryBrowse";
+
+export interface LibraryBreadcrumb {
+  id: string | null;
+  name: string;
+}
+
+interface LibraryViewToolbarProps {
+  breadcrumbs: LibraryBreadcrumb[];
+  isMobile: boolean;
+  searchValue: string;
+  preferences: LibraryPreferences;
+  onNavigate: (folderId: string | null) => void;
+  onOpenMobileSidebar: () => void;
+  onStartCreateFolder: () => void;
+  onSearchChange: (value: string) => void;
+  onSortChange: (sortOption: LibrarySortOption) => void;
+  onToggleFoldersFirst: (foldersFirst: boolean) => void;
+  onViewModeChange: (viewMode: LibraryPreferences["viewMode"]) => void;
+}
+
+export function LibraryViewToolbar({
+  breadcrumbs,
+  isMobile,
+  searchValue,
+  preferences,
+  onNavigate,
+  onOpenMobileSidebar,
+  onStartCreateFolder,
+  onSearchChange,
+  onSortChange,
+  onToggleFoldersFirst,
+  onViewModeChange,
+}: LibraryViewToolbarProps) {
+  return (
+    <>
+      <Group
+        h={56}
+        px="md"
+        gap="xs"
+        wrap="nowrap"
+        style={{ borderBottom: "1px solid var(--mantine-color-default-border)" }}
+      >
+        {isMobile && (
+          <ActionIcon
+            variant="subtle"
+            aria-label="Open folder navigation"
+            onClick={onOpenMobileSidebar}
+          >
+            <FiMenu size={18} />
+          </ActionIcon>
+        )}
+        {breadcrumbs.map((breadcrumb, index) => (
+          <Group key={breadcrumb.id ?? "root"} gap={4} wrap="nowrap">
+            {index > 0 && <FiChevronRight size={13} />}
+            {breadcrumb.id === "__collapsed" ? (
+              <Text size="sm" c="dimmed" aria-label="Middle folders collapsed">
+                ...
+              </Text>
+            ) : (
+              <UnstyledButton
+                onClick={() => onNavigate(breadcrumb.id)}
+                aria-current={index === breadcrumbs.length - 1 ? "page" : undefined}
+              >
+                <Text size="sm" fw={index === breadcrumbs.length - 1 ? 600 : 400} truncate>
+                  {breadcrumb.name}
+                </Text>
+              </UnstyledButton>
+            )}
+          </Group>
+        ))}
+      </Group>
+      <Group px="md" py="sm" gap="sm" wrap="wrap" align="center">
+        <Button leftSection={<FiFolderPlus size={16} />} onClick={onStartCreateFolder}>
+          New folder
+        </Button>
+        <TextInput
+          aria-label="Search current folder"
+          placeholder="Search this folder"
+          value={searchValue}
+          onChange={(event) => onSearchChange(event.currentTarget.value)}
+          style={{ flex: "1 1 200px", maxWidth: 360 }}
+        />
+        <Select
+          aria-label="Sort library items"
+          data={librarySortOptions}
+          value={preferences.sortOption}
+          onChange={(value) => {
+            if (!librarySortOptions.some((option) => option.value === value)) return;
+            onSortChange(value as LibrarySortOption);
+          }}
+          w={190}
+          allowDeselect={false}
+        />
+        <Switch
+          label="Folders first"
+          checked={preferences.foldersFirst}
+          onChange={(event) => onToggleFoldersFirst(event.currentTarget.checked)}
+        />
+        <Group gap={4}>
+          <ActionIcon
+            variant={preferences.viewMode === "grid" ? "light" : "subtle"}
+            aria-label="Grid view"
+            aria-pressed={preferences.viewMode === "grid"}
+            onClick={() => onViewModeChange("grid")}
+          >
+            <FiGrid size={16} />
+          </ActionIcon>
+          <ActionIcon
+            variant={preferences.viewMode === "list" ? "light" : "subtle"}
+            aria-label="List view"
+            aria-pressed={preferences.viewMode === "list"}
+            onClick={() => onViewModeChange("list")}
+          >
+            <FiList size={16} />
+          </ActionIcon>
+        </Group>
+      </Group>
+    </>
+  );
+}
