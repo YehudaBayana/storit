@@ -1,5 +1,14 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { getFolderTree, getLibraryContents, getLibraryFolderPath } from "../api/libraryBrowse";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  createLibraryFolder,
+  getFolderTree,
+  getLibraryContents,
+  getLibraryFolderPath,
+  moveLibraryFolder,
+  moveLibraryMedia,
+  renameLibraryFolder,
+} from "../api/libraryBrowse";
+import type { LibraryFolderMutationResult } from "../api/libraryBrowse";
 
 export const libraryBrowseKeys = {
   tree: (rootId: string | null, depth: number) => ["library", "tree", rootId, depth] as const,
@@ -8,10 +17,11 @@ export const libraryBrowseKeys = {
     ["library", "contents", folderId, sort, direction] as const,
 };
 
-export function useLibraryFolderTree(rootId?: string, depth = 2) {
+export function useLibraryFolderTree(rootId?: string, depth = 2, enabled = true) {
   return useQuery({
     queryKey: libraryBrowseKeys.tree(rootId ?? null, depth),
     queryFn: () => getFolderTree(rootId, depth),
+    enabled,
   });
 }
 
@@ -33,5 +43,40 @@ export function useLibraryContents(
       getLibraryContents(folderId, { sort, direction, cursor: pageParam }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.meta.nextCursor || undefined,
+  });
+}
+
+function useLibraryMutation<TInput, TOutput>(mutationFn: (input: TInput) => Promise<TOutput>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["library"] }),
+  });
+}
+
+export function useCreateLibraryFolder() {
+  return useLibraryMutation(createLibraryFolder);
+}
+
+export function useRenameLibraryFolder() {
+  return useLibraryMutation(
+    ({ folderId, name, version }: { folderId: string; name: string; version: number }) =>
+      renameLibraryFolder(folderId, { name, version }),
+  );
+}
+
+export function useMoveLibraryFolder() {
+  return useLibraryMutation<
+    {
+      item: { id: string; item_type: "folder" | "media"; version: number };
+      targetParentId: string;
+    },
+    LibraryFolderMutationResult | undefined
+  >(async ({ item, targetParentId }) => {
+    if (item.item_type === "folder") {
+      return moveLibraryFolder(item.id, { targetParentId, version: item.version });
+    }
+    await moveLibraryMedia(item.id, { targetParentId, version: item.version });
+    return undefined;
   });
 }

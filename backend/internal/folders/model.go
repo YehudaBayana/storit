@@ -54,9 +54,24 @@ type CreateFolderRequest struct {
 	Name     string     `json:"name"`
 }
 
+type CreateLibraryFolderRequest struct {
+	ParentID *uuid.UUID `json:"parentId"`
+	Name     string     `json:"name"`
+}
+
 type UpdateFolderRequest struct {
 	Name    *string `json:"name"`
 	Version int     `json:"version"`
+}
+
+type RenameLibraryFolderRequest struct {
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+}
+
+type MoveLibraryFolderRequest struct {
+	TargetParentID uuid.UUID `json:"targetParentId"`
+	Version        int       `json:"version"`
 }
 
 type MoveItemRequest struct {

@@ -38,6 +38,22 @@ describe("httpClient", () => {
     await expect(httpClient("/api/test")).rejects.toThrow(ApiError);
   });
 
+  it("uses the nested API error message and code", async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        error: { code: "FOLDER_NAME_CONFLICT", message: "A folder with this name already exists" },
+      }),
+    });
+
+    await expect(httpClient("/api/test")).rejects.toMatchObject({
+      message: "A folder with this name already exists",
+      code: "FOLDER_NAME_CONFLICT",
+      status: 409,
+    });
+  });
+
   it("handles 204 No Content correctly", async () => {
     (global.fetch as jest.Mock).mockResolvedValueOnce({
       ok: true,

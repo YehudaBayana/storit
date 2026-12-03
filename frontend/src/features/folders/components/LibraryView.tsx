@@ -7,6 +7,7 @@ import {
   Button,
   Drawer,
   Group,
+  Modal,
   Select,
   Skeleton,
   Stack,
@@ -17,16 +18,25 @@ import {
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useRouter } from "next/navigation";
-import { FiChevronRight, FiGrid, FiList, FiMenu, FiRefreshCw } from "react-icons/fi";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import { FiChevronRight, FiFolderPlus, FiGrid, FiList, FiMenu, FiRefreshCw } from "react-icons/fi";
+import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { ApiError } from "@/core/http/ApiError";
 import { useGetCurrentUser } from "@/features/auth/query/useAuth";
+import { useToastStore } from "@/store/useToastStore";
 import { LibrarySidebar } from "./LibrarySidebar";
 import { LibraryItemCard } from "./LibraryItemCard";
-import { useLibraryContents, useLibraryFolderPath } from "../query/useLibraryBrowse";
+import {
+  useCreateLibraryFolder,
+  useLibraryContents,
+  useLibraryFolderPath,
+  useLibraryFolderTree,
+  useMoveLibraryFolder,
+  useRenameLibraryFolder,
+} from "../query/useLibraryBrowse";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 import {
   filterAndSortLibraryItems,
+  getMoveFolderOptions,
   getServerSort,
   type LibrarySortOption,
   type LibraryViewMode,
@@ -115,15 +125,26 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const [sidebarWidth, setSidebarWidth] = useState(240);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [createFolderOpened, setCreateFolderOpened] = useState(false);
+  const [renameItem, setRenameItem] = useState<LibraryBrowseItem | null>(null);
+  const [moveItem, setMoveItem] = useState<LibraryBrowseItem | null>(null);
+  const [mutationName, setMutationName] = useState("");
+  const [targetParentId, setTargetParentId] = useState<string | null>(null);
   const resizeStart = useRef<{ pointerX: number; width: number } | null>(null);
   const restoredInitialFolder = useRef(false);
   const serverSort = getServerSort(preferences.sortOption);
   const pathQuery = useLibraryFolderPath(folderId);
+  const moveTreeQuery = useLibraryFolderTree(undefined, 20, moveItem !== null);
   const contentsQuery = useLibraryContents(
     folderId ?? "root",
     serverSort.sort,
     serverSort.direction,
   );
+  const createFolderMutation = useCreateLibraryFolder();
+  const renameFolderMutation = useRenameLibraryFolder();
+  const moveLibraryItemMutation = useMoveLibraryFolder();
+  const showSuccessToast = useToastStore((state) => state.success);
+  const showErrorToast = useToastStore((state) => state.error);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => setDebouncedSearchValue(searchValue), 200);
@@ -141,6 +162,28 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   useEffect(() => {
     if (folderId) window.localStorage.setItem(lastFolderKey, folderId);
   }, [folderId, lastFolderKey]);
+
+  useEffect(() => {
+    const handleLibraryShortcut = (event: KeyboardEvent) => {
+      const eventTarget = event.target;
+      const isEditingText =
+        eventTarget instanceof HTMLElement &&
+        (eventTarget.isContentEditable || eventTarget.matches("input, textarea, [role='textbox']"));
+      if (
+        isEditingText ||
+        !(event.metaKey || event.ctrlKey) ||
+        !event.shiftKey ||
+        event.key.toLocaleLowerCase() !== "n"
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setMutationName("Untitled Folder");
+      setCreateFolderOpened(true);
+    };
+    window.addEventListener("keydown", handleLibraryShortcut);
+    return () => window.removeEventListener("keydown", handleLibraryShortcut);
+  }, []);
 
   useEffect(() => {
     if (!isResizingSidebar) return;
@@ -166,6 +209,15 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   }, [isResizingSidebar]);
 
   const currentPath = pathQuery.data ?? [];
+  const moveOptions = useMemo(
+    () =>
+      getMoveFolderOptions(
+        moveTreeQuery.data ?? [],
+        moveItem?.item_type === "folder" ? moveItem.id : "",
+        moveItem?.folder_id ?? null,
+      ),
+    [moveItem, moveTreeQuery.data],
+  );
   const breadcrumbs = currentPath.length
     ? [
         { id: null, name: currentPath[0].name },
@@ -227,6 +279,72 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const retryFolder = () => {
     void pathQuery.refetch();
     void contentsQuery.refetch();
+  };
+
+  const submitCreateFolder = (event: FormEvent) => {
+    event.preventDefault();
+    const name = mutationName.trim();
+    if (!name) return;
+    createFolderMutation.mutate(
+      { parentId: currentPath.at(-1)?.id ?? null, name },
+      {
+        onSuccess: () => {
+          setCreateFolderOpened(false);
+          setMutationName("");
+          showSuccessToast("Folder created");
+        },
+        onError: (error) => showErrorToast(error.message || "Couldn't create folder."),
+      },
+    );
+  };
+
+  const submitRenameFolder = (event: FormEvent) => {
+    event.preventDefault();
+    if (!renameItem) return;
+    const name = mutationName.trim();
+    if (!name || name === renameItem.name) {
+      setRenameItem(null);
+      return;
+    }
+    renameFolderMutation.mutate(
+      { folderId: renameItem.id, name, version: renameItem.version },
+      {
+        onSuccess: () => {
+          setRenameItem(null);
+          showSuccessToast("Folder renamed");
+        },
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === "VERSION_CONFLICT") {
+            setRenameItem(null);
+            void pathQuery.refetch();
+            void contentsQuery.refetch();
+            showErrorToast("Folder changed. Reloaded the latest version.");
+            return;
+          }
+          showErrorToast(error.message || "Couldn't rename folder.");
+        },
+      },
+    );
+  };
+
+  const submitMoveItem = (event: FormEvent) => {
+    event.preventDefault();
+    if (!moveItem || !targetParentId) return;
+    moveLibraryItemMutation.mutate(
+      { item: moveItem, targetParentId },
+      {
+        onSuccess: (movedItem) => {
+          setMoveItem(null);
+          setTargetParentId(null);
+          showSuccessToast(
+            movedItem && movedItem.name !== moveItem.name
+              ? `Moved and renamed to ${movedItem.name}`
+              : "Item moved",
+          );
+        },
+        onError: (error) => showErrorToast(error.message || "Couldn't move item."),
+      },
+    );
   };
 
   const notFound = isNotFoundState;
@@ -325,6 +443,15 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         </Group>
 
         <Group px="md" py="sm" gap="sm" wrap="wrap" align="center">
+          <Button
+            leftSection={<FiFolderPlus size={16} />}
+            onClick={() => {
+              setMutationName("Untitled Folder");
+              setCreateFolderOpened(true);
+            }}
+          >
+            New folder
+          </Button>
           <TextInput
             aria-label="Search current folder"
             placeholder="Search this folder"
@@ -436,7 +563,19 @@ export function LibraryView({ folderId }: LibraryViewProps) {
             >
               {visibleItems.map((item) => (
                 <Box role="listitem" key={item.id}>
-                  <LibraryItemCard item={item} viewMode="grid" onOpen={() => openItem(item)} />
+                  <LibraryItemCard
+                    item={item}
+                    viewMode="grid"
+                    onOpen={() => openItem(item)}
+                    onRename={() => {
+                      setMutationName(item.name);
+                      setRenameItem(item);
+                    }}
+                    onMove={() => {
+                      setTargetParentId(null);
+                      setMoveItem(item);
+                    }}
+                  />
                 </Box>
               ))}
             </Box>
@@ -462,6 +601,14 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                   item={item}
                   viewMode="list"
                   onOpen={() => openItem(item)}
+                  onRename={() => {
+                    setMutationName(item.name);
+                    setRenameItem(item);
+                  }}
+                  onMove={() => {
+                    setTargetParentId(null);
+                    setMoveItem(item);
+                  }}
                 />
               ))}
             </Stack>
@@ -490,6 +637,91 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       >
         {sidebar}
       </Drawer>
+      <Modal
+        opened={createFolderOpened}
+        onClose={() => setCreateFolderOpened(false)}
+        title="New folder"
+      >
+        <form onSubmit={submitCreateFolder}>
+          <Stack gap="md">
+            <TextInput
+              label="Folder name"
+              value={mutationName}
+              onChange={(event) => setMutationName(event.currentTarget.value)}
+              required
+              data-autofocus
+            />
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setCreateFolderOpened(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={createFolderMutation.isPending}>
+                Create
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      </Modal>
+      <Modal opened={renameItem !== null} onClose={() => setRenameItem(null)} title="Rename folder">
+        <form onSubmit={submitRenameFolder}>
+          <Stack gap="md">
+            <TextInput
+              label="Folder name"
+              value={mutationName}
+              onChange={(event) => setMutationName(event.currentTarget.value)}
+              required
+              data-autofocus
+            />
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setRenameItem(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={renameFolderMutation.isPending}>
+                Save
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      </Modal>
+      <Modal opened={moveItem !== null} onClose={() => setMoveItem(null)} title="Move item">
+        <form onSubmit={submitMoveItem}>
+          <Stack gap="md">
+            {moveTreeQuery.isError ? (
+              <Group>
+                <Text size="sm" c="red">
+                  Couldn&apos;t load folders.
+                </Text>
+                <Button variant="subtle" onClick={() => void moveTreeQuery.refetch()}>
+                  Retry
+                </Button>
+              </Group>
+            ) : (
+              <Select
+                label="Destination folder"
+                placeholder={moveTreeQuery.isLoading ? "Loading folders..." : "Choose a folder"}
+                data={moveOptions}
+                value={targetParentId}
+                onChange={setTargetParentId}
+                searchable
+                nothingFoundMessage="No folders available"
+                disabled={moveTreeQuery.isLoading}
+              />
+            )}
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setMoveItem(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                loading={moveLibraryItemMutation.isPending}
+                disabled={!targetParentId || moveTreeQuery.isError}
+              >
+                Move
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      </Modal>
     </Group>
   );
 }

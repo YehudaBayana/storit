@@ -151,6 +151,108 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusCreated, folder)
 }
 
+func (h *Handler) HandleLibraryCreate(w http.ResponseWriter, r *http.Request) {
+	userID, ok := auth.UserIDFrom(r.Context())
+	if !ok {
+		httputil.WriteError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	var request CreateLibraryFolderRequest
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body")
+		return
+	}
+	parentID := request.ParentID
+	if parentID == nil {
+		root, err := h.repo.GetOrCreateRoot(r.Context(), userID)
+		if err != nil {
+			writeLibraryFolderMutationError(w, err)
+			return
+		}
+		parentID = &root.ID
+	}
+	folder, err := h.repo.Create(r.Context(), userID, parentID, request.Name)
+	if err != nil {
+		writeLibraryFolderMutationError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusCreated, APIResponse[Folder]{
+		Data: folder,
+		Meta: ResponseMeta{RequestID: uuid.NewString()},
+	})
+}
+
+func (h *Handler) HandleLibraryRename(w http.ResponseWriter, r *http.Request) {
+	userID, ok := auth.UserIDFrom(r.Context())
+	if !ok {
+		httputil.WriteError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	folderID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		httputil.WriteError(w, http.StatusNotFound, "FOLDER_NOT_FOUND", "folder not found")
+		return
+	}
+	var request RenameLibraryFolderRequest
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body")
+		return
+	}
+	if request.Version < 1 {
+		httputil.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "a folder version is required")
+		return
+	}
+	existingFolder, err := h.repo.GetByID(r.Context(), userID, folderID)
+	if err != nil {
+		writeLibraryFolderMutationError(w, err)
+		return
+	}
+	if existingFolder.IsRoot {
+		httputil.WriteError(w, http.StatusBadRequest, "INVALID_NAME", "the library root cannot be renamed")
+		return
+	}
+	folder, err := h.repo.UpdateFolder(r.Context(), userID, folderID, request.Name, request.Version)
+	if err != nil {
+		writeLibraryFolderMutationError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, APIResponse[Folder]{
+		Data: folder,
+		Meta: ResponseMeta{RequestID: uuid.NewString()},
+	})
+}
+
+func (h *Handler) HandleLibraryMove(w http.ResponseWriter, r *http.Request) {
+	userID, ok := auth.UserIDFrom(r.Context())
+	if !ok {
+		httputil.WriteError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	folderID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		httputil.WriteError(w, http.StatusNotFound, "FOLDER_NOT_FOUND", "folder not found")
+		return
+	}
+	var request MoveLibraryFolderRequest
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body")
+		return
+	}
+	if request.TargetParentID == uuid.Nil || request.Version < 1 {
+		httputil.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "target parent and folder version are required")
+		return
+	}
+	folder, err := h.repo.MoveFolder(r.Context(), userID, folderID, request.TargetParentID, request.Version)
+	if err != nil {
+		writeLibraryFolderMutationError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, APIResponse[Folder]{
+		Data: folder,
+		Meta: ResponseMeta{RequestID: uuid.NewString()},
+	})
+}
+
 func (h *Handler) HandleContents(w http.ResponseWriter, r *http.Request) {
 	userID, ok := auth.UserIDFrom(r.Context())
 	if !ok {
@@ -484,10 +586,28 @@ func (h *Handler) HandleBatchMove(w http.ResponseWriter, r *http.Request) {
 		targetFolderID = &root.ID
 	}
 	if err := h.repo.BatchMove(r.Context(), userID, req.Items, targetFolderID); err != nil {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "invalid_move", "one or more items could not be moved")
+		writeLibraryFolderMutationError(w, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]int{"affectedCount": len(req.Items)})
+	items, err := h.repo.ListContents(r.Context(), userID, *targetFolderID)
+	if err != nil {
+		writeLibraryFolderMutationError(w, err)
+		return
+	}
+	movedItemIDs := make(map[string]struct{}, len(req.Items))
+	for _, item := range req.Items {
+		movedItemIDs[item.Type+":"+item.ID.String()] = struct{}{}
+	}
+	movedItems := make([]LibraryItem, 0, len(req.Items))
+	for _, item := range items {
+		if _, ok := movedItemIDs[item.ItemType+":"+item.ID.String()]; ok {
+			movedItems = append(movedItems, item)
+		}
+	}
+	httputil.WriteJSON(w, http.StatusOK, APIResponse[[]LibraryItem]{
+		Data: movedItems,
+		Meta: ResponseMeta{RequestID: uuid.NewString()},
+	})
 }
 
 func (h *Handler) HandleBatchTrash(w http.ResponseWriter, r *http.Request) {

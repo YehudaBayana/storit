@@ -3,6 +3,7 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -155,6 +156,143 @@ func TestLibraryContentsEndpointReturnsCursorPageAndOwnerScopedNotFound(t *testi
 		&http.Cookie{Name: auth.SessionCookieName, Value: otherOwner.Token})
 	if foreignResponse.Code != http.StatusNotFound {
 		t.Fatalf("foreign contents response status = %d, want %d", foreignResponse.Code, http.StatusNotFound)
+	}
+}
+
+func TestLibraryFolderMutationEndpointsEnforceVersionsAndMoveRules(t *testing.T) {
+	pool := testutils.OpenTestDB(t)
+	owner := testutils.SeedAuthUser(t, pool)
+	otherOwner := testutils.SeedAuthUser(t, pool)
+	registerFolderCleanup(t, pool, owner.ID)
+	registerFolderCleanup(t, pool, otherOwner.ID)
+	repository := folders.NewRepository(pool, config.DefaultFolderLimits())
+	root, err := repository.GetOrCreateRoot(context.Background(), owner.ID)
+	if err != nil {
+		t.Fatalf("get fixture root: %v", err)
+	}
+	sourceParent, err := repository.Create(context.Background(), owner.ID, &root.ID, "Source")
+	if err != nil {
+		t.Fatalf("create source parent: %v", err)
+	}
+	targetParent, err := repository.Create(context.Background(), owner.ID, &root.ID, "Target")
+	if err != nil {
+		t.Fatalf("create target parent: %v", err)
+	}
+	movedFolder, err := repository.Create(context.Background(), owner.ID, &sourceParent.ID, "Shared")
+	if err != nil {
+		t.Fatalf("create source folder: %v", err)
+	}
+	if _, err := repository.Create(context.Background(), owner.ID, &targetParent.ID, "Shared"); err != nil {
+		t.Fatalf("create target name conflict: %v", err)
+	}
+
+	handler := folders.NewHandler(repository)
+	sessionStore := auth.NewSessionStore(pool)
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/library/folders", sessionStore.Auth(http.HandlerFunc(handler.HandleLibraryCreate)))
+	mux.Handle("PATCH /api/library/folders/{id}", sessionStore.Auth(http.HandlerFunc(handler.HandleLibraryRename)))
+	mux.Handle("POST /api/library/folders/{id}/move", sessionStore.Auth(http.HandlerFunc(handler.HandleLibraryMove)))
+	mux.Handle("POST /api/library/items/batch-move", sessionStore.Auth(http.HandlerFunc(handler.HandleBatchMove)))
+	ownerCookie := &http.Cookie{Name: auth.SessionCookieName, Value: owner.Token}
+	otherOwnerCookie := &http.Cookie{Name: auth.SessionCookieName, Value: otherOwner.Token}
+
+	createResponse := testutils.Request(t, mux, http.MethodPost, "/api/library/folders",
+		bytes.NewBufferString(`{"parentId":"`+root.ID.String()+`","name":"Created"}`), nil, ownerCookie)
+	if createResponse.Code != http.StatusCreated {
+		t.Fatalf("create response status = %d, body = %s", createResponse.Code, createResponse.Body)
+	}
+	var createResult folders.APIResponse[folders.Folder]
+	if err := json.Unmarshal(createResponse.Body.Bytes(), &createResult); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	if createResult.Data.Name != "Created" || createResult.Data.ParentID == nil ||
+		*createResult.Data.ParentID != root.ID || createResult.Meta.RequestID == "" {
+		t.Fatalf("create response = %#v", createResult)
+	}
+
+	renameResponse := testutils.Request(t, mux, http.MethodPatch,
+		"/api/library/folders/"+createResult.Data.ID.String(),
+		bytes.NewBufferString(`{"name":"Renamed","version":1}`), nil, ownerCookie)
+	if renameResponse.Code != http.StatusOK {
+		t.Fatalf("rename response status = %d, body = %s", renameResponse.Code, renameResponse.Body)
+	}
+	var renameResult folders.APIResponse[folders.Folder]
+	if err := json.Unmarshal(renameResponse.Body.Bytes(), &renameResult); err != nil {
+		t.Fatalf("decode rename response: %v", err)
+	}
+	if renameResult.Data.Name != "Renamed" || renameResult.Data.Version != 2 {
+		t.Fatalf("rename response = %#v", renameResult)
+	}
+	staleRenameResponse := testutils.Request(t, mux, http.MethodPatch,
+		"/api/library/folders/"+createResult.Data.ID.String(),
+		bytes.NewBufferString(`{"name":"Stale","version":1}`), nil, ownerCookie)
+	if staleRenameResponse.Code != http.StatusConflict {
+		t.Fatalf("stale rename status = %d, want %d", staleRenameResponse.Code, http.StatusConflict)
+	}
+	foreignRenameResponse := testutils.Request(t, mux, http.MethodPatch,
+		"/api/library/folders/"+createResult.Data.ID.String(),
+		bytes.NewBufferString(`{"name":"Foreign","version":2}`), nil, otherOwnerCookie)
+	if foreignRenameResponse.Code != http.StatusNotFound {
+		t.Fatalf("foreign rename status = %d, want %d", foreignRenameResponse.Code, http.StatusNotFound)
+	}
+
+	moveResponse := testutils.Request(t, mux, http.MethodPost,
+		"/api/library/folders/"+movedFolder.ID.String()+"/move",
+		bytes.NewBufferString(`{"targetParentId":"`+targetParent.ID.String()+`","version":1}`), nil, ownerCookie)
+	if moveResponse.Code != http.StatusOK {
+		t.Fatalf("move response status = %d, body = %s", moveResponse.Code, moveResponse.Body)
+	}
+	var moveResult folders.APIResponse[folders.Folder]
+	if err := json.Unmarshal(moveResponse.Body.Bytes(), &moveResult); err != nil {
+		t.Fatalf("decode move response: %v", err)
+	}
+	if moveResult.Data.Name != "Shared (2)" || moveResult.Data.ParentID == nil ||
+		*moveResult.Data.ParentID != targetParent.ID {
+		t.Fatalf("move response = %#v", moveResult)
+	}
+
+	sameParentResponse := testutils.Request(t, mux, http.MethodPost,
+		"/api/library/folders/"+movedFolder.ID.String()+"/move",
+		bytes.NewBufferString(`{"targetParentId":"`+targetParent.ID.String()+`","version":2}`), nil, ownerCookie)
+	if sameParentResponse.Code != http.StatusOK {
+		t.Fatalf("same-parent move status = %d, body = %s", sameParentResponse.Code, sameParentResponse.Body)
+	}
+	var sameParentResult folders.APIResponse[folders.Folder]
+	if err := json.Unmarshal(sameParentResponse.Body.Bytes(), &sameParentResult); err != nil {
+		t.Fatalf("decode same-parent move response: %v", err)
+	}
+	if sameParentResult.Data.Version != moveResult.Data.Version {
+		t.Fatalf("same-parent move version = %d, want unchanged version %d",
+			sameParentResult.Data.Version, moveResult.Data.Version)
+	}
+
+	cycleResponse := testutils.Request(t, mux, http.MethodPost,
+		"/api/library/folders/"+targetParent.ID.String()+"/move",
+		bytes.NewBufferString(`{"targetParentId":"`+movedFolder.ID.String()+`","version":1}`), nil, ownerCookie)
+	if cycleResponse.Code != http.StatusBadRequest {
+		t.Fatalf("cycle move status = %d, want %d", cycleResponse.Code, http.StatusBadRequest)
+	}
+
+	batchFolder, err := repository.Create(context.Background(), owner.ID, &sourceParent.ID, "BatchName")
+	if err != nil {
+		t.Fatalf("create batch source folder: %v", err)
+	}
+	if _, err := repository.Create(context.Background(), owner.ID, &targetParent.ID, "BatchName"); err != nil {
+		t.Fatalf("create batch target name conflict: %v", err)
+	}
+	batchMoveResponse := testutils.Request(t, mux, http.MethodPost, "/api/library/items/batch-move",
+		bytes.NewBufferString(`{"items":[{"type":"folder","id":"`+batchFolder.ID.String()+`","version":1}],"targetParentId":"`+targetParent.ID.String()+`"}`),
+		nil, ownerCookie)
+	if batchMoveResponse.Code != http.StatusOK {
+		t.Fatalf("batch move response status = %d, body = %s", batchMoveResponse.Code, batchMoveResponse.Body)
+	}
+	var batchMoveResult folders.APIResponse[[]folders.LibraryItem]
+	if err := json.Unmarshal(batchMoveResponse.Body.Bytes(), &batchMoveResult); err != nil {
+		t.Fatalf("decode batch move response: %v", err)
+	}
+	if len(batchMoveResult.Data) != 1 || batchMoveResult.Data[0].Name != "BatchName (2)" ||
+		batchMoveResult.Data[0].FolderID == nil || *batchMoveResult.Data[0].FolderID != targetParent.ID {
+		t.Fatalf("batch move response = %#v", batchMoveResult)
 	}
 }
 

@@ -60,8 +60,9 @@ export async function httpClient<T>(endpoint: string, options: RequestOptions = 
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => null);
-    const message = errorData?.message || `HTTP error! status: ${response.status}`;
-    throw new ApiError(response.status, message, errorData?.code, errorData);
+    const errorBody = errorData?.error ?? errorData;
+    const message = errorBody?.message || `HTTP error! status: ${response.status}`;
+    throw new ApiError(response.status, message, errorBody?.code, errorData);
   }
 
   if (response.status === 204) {

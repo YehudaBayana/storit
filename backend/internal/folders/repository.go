@@ -79,34 +79,43 @@ func NormalizeName(name string) string {
 	return norm.NFKC.String(cases.Fold().String(normalized))
 }
 
-func (r *Repository) nextAvailableName(ctx context.Context, ownerID, parentID uuid.UUID, name string) string {
+func (r *Repository) nextAvailableName(ctx context.Context, transaction pgx.Tx, ownerID, parentID uuid.UUID, name string) (string, error) {
 	normalizedName := NormalizeName(name)
 	var count int
-	if err := r.db.QueryRow(ctx, `
+	if err := transaction.QueryRow(ctx, `
 		SELECT COUNT(*) FROM folders
 		WHERE owner_id = $1 AND parent_id = $2 AND trashed_at IS NULL
 		  AND name_normalized = $3`, ownerID, parentID, normalizedName).Scan(&count); err != nil {
-		return name
+		return "", fmt.Errorf("count matching sibling folders: %w", err)
 	}
 	if count == 0 {
-		return name
+		return name, nil
 	}
 	for suffix := config.FirstFolderConflictSuffix; suffix <= r.limits.MaxFoldersPerUser+1; suffix++ {
-		candidate := fmt.Sprintf("%s (%d)", name, suffix)
+		suffixLabel := fmt.Sprintf(" (%d)", suffix)
+		baseNameRunes := []rune(name)
+		maxBaseLength := r.limits.MaxNameLength - len([]rune(suffixLabel))
+		if maxBaseLength < 0 {
+			return "", ErrNameTooLong
+		}
+		if len(baseNameRunes) > maxBaseLength {
+			baseNameRunes = baseNameRunes[:maxBaseLength]
+		}
+		candidate := string(baseNameRunes) + suffixLabel
 		var exists bool
-		if err := r.db.QueryRow(ctx, `
+		if err := transaction.QueryRow(ctx, `
 			SELECT EXISTS (
 				SELECT 1 FROM folders
 				WHERE owner_id = $1 AND parent_id = $2 AND trashed_at IS NULL
 				  AND name_normalized = $3
 			)`, ownerID, parentID, NormalizeName(candidate)).Scan(&exists); err != nil {
-			return candidate
+			return "", fmt.Errorf("check suffixed sibling folder name: %w", err)
 		}
 		if !exists {
-			return candidate
+			return candidate, nil
 		}
 	}
-	return name
+	return "", ErrNameConflict
 }
 
 func ValidateFolderName(name string) error {
@@ -235,7 +244,10 @@ func (r *Repository) Create(ctx context.Context, ownerID uuid.UUID, parentID *uu
 		return Folder{}, ErrFolderCountExceeded
 	}
 	if name == "Untitled Folder" {
-		name = r.nextAvailableName(ctx, ownerID, *parentID, name)
+		name, err = r.nextAvailableName(ctx, transaction, ownerID, *parentID, name)
+		if err != nil {
+			return Folder{}, err
+		}
 	}
 	nameNormalized := NormalizeName(name)
 	siblingRows, err := transaction.Query(ctx, `
@@ -559,6 +571,9 @@ func (r *Repository) UpdateFolder(ctx context.Context, ownerID, folderID uuid.UU
 }
 
 func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uuid.UUID, itemType string, targetFolderID *uuid.UUID, version int) error {
+	if targetFolderID == nil || (itemType != "folder" && itemType != "media") {
+		return ErrInvalidInput
+	}
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -568,7 +583,8 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 	// Verify target folder exists and is owned by same user
 	var targetDepth int
 	err = tx.QueryRow(ctx, `
-		SELECT depth FROM folders WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`, targetFolderID, ownerID).Scan(&targetDepth)
+		SELECT depth FROM folders WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
+		FOR UPDATE`, targetFolderID, ownerID).Scan(&targetDepth)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -583,23 +599,44 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 		}
 		var itemDepth int
 		var itemName string
+		var itemIsRoot bool
+		var itemParentID *uuid.UUID
+		var currentVersion int
 		if err := tx.QueryRow(ctx, `
-			SELECT depth, name FROM folders
-			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-			itemID, ownerID).Scan(&itemDepth, &itemName); errors.Is(err, pgx.ErrNoRows) {
+			SELECT depth, name, is_root, parent_id, version FROM folders
+			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
+			FOR UPDATE`,
+			itemID, ownerID).Scan(&itemDepth, &itemName, &itemIsRoot, &itemParentID, &currentVersion); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
 			return err
+		}
+		if itemIsRoot {
+			return ErrInvalidInput
+		}
+		if version != 0 && currentVersion != version {
+			return ErrConflict
+		}
+		if itemParentID != nil && *itemParentID == *targetFolderID {
+			return tx.Commit(ctx)
 		}
 		// Check ancestry loop
 		current := targetFolderID
 		for current != nil {
 			var parent *uuid.UUID
-			err := tx.QueryRow(ctx, `SELECT parent_id FROM folders WHERE id = $1 AND owner_id = $2`, current, ownerID).Scan(&parent)
+			err := tx.QueryRow(ctx, `
+				SELECT parent_id FROM folders
+				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`, current, ownerID).Scan(&parent)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
 			if err != nil {
+				return fmt.Errorf("check move ancestry: %w", err)
+			}
+			if parent == nil {
 				break
 			}
-			if parent != nil && *parent == itemID {
+			if *parent == itemID {
 				return ErrInvalidInput
 			}
 			current = parent
@@ -633,16 +670,10 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 			return ErrItemsLimitExceeded
 		}
 
-		var currentVersion int
-		err = tx.QueryRow(ctx, `SELECT version FROM folders WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`, itemID, ownerID).Scan(&currentVersion)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+		finalName, err := r.nextAvailableName(ctx, tx, ownerID, *targetFolderID, itemName)
+		if err != nil {
+			return err
 		}
-		if version != 0 && currentVersion != version {
-			return ErrConflict
-		}
-
-		finalName := r.nextAvailableName(ctx, ownerID, *targetFolderID, itemName)
 		finalNameNormalized := NormalizeName(finalName)
 
 		_, err = tx.Exec(ctx, `
@@ -676,13 +707,34 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 			return err
 		}
 	} else {
+		var currentFolderID *uuid.UUID
 		var currentVersion int
-		err = tx.QueryRow(ctx, `SELECT version FROM video WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`, itemID, ownerID).Scan(&currentVersion)
+		err = tx.QueryRow(ctx, `
+			SELECT folder_id, version FROM video
+			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
+			FOR UPDATE`, itemID, ownerID).Scan(&currentFolderID, &currentVersion)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
+		if err != nil {
+			return err
+		}
 		if version != 0 && currentVersion != version {
 			return ErrConflict
+		}
+		if currentFolderID != nil && *currentFolderID == *targetFolderID {
+			return tx.Commit(ctx)
+		}
+		var targetItemCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT
+				(SELECT COUNT(*) FROM folders WHERE owner_id = $1 AND parent_id = $2 AND trashed_at IS NULL)
+				+ (SELECT COUNT(*) FROM video WHERE owner_id = $1 AND folder_id = $2 AND trashed_at IS NULL)`,
+			ownerID, targetFolderID).Scan(&targetItemCount); err != nil {
+			return err
+		}
+		if targetItemCount >= r.limits.MaxItemsPerFolder {
+			return ErrItemsLimitExceeded
 		}
 
 		_, err = tx.Exec(ctx, `
@@ -695,6 +747,21 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 	}
 
 	return tx.Commit(ctx)
+}
+
+func (r *Repository) MoveFolder(ctx context.Context, ownerID, folderID, targetParentID uuid.UUID, version int) (Folder, error) {
+	if version < 1 {
+		return Folder{}, ErrInvalidInput
+	}
+	targetID := targetParentID
+	if err := r.MoveItem(ctx, ownerID, folderID, "folder", &targetID, version); err != nil {
+		return Folder{}, fmt.Errorf("move folder: %w", err)
+	}
+	folder, err := r.GetByID(ctx, ownerID, folderID)
+	if err != nil {
+		return Folder{}, fmt.Errorf("get moved folder: %w", err)
+	}
+	return folder, nil
 }
 
 func (r *Repository) TrashItem(ctx context.Context, ownerID uuid.UUID, itemID uuid.UUID, itemType string) error {
@@ -928,8 +995,19 @@ func (r *Repository) RestoreBatch(ctx context.Context, ownerID, batchID uuid.UUI
 }
 
 func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []BatchItem, targetFolderID *uuid.UUID) error {
-	if targetFolderID == nil {
+	if targetFolderID == nil || len(items) == 0 || len(items) > r.limits.MaxBatchSize {
 		return ErrInvalidInput
+	}
+	seenItems := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		if item.ID == uuid.Nil || (item.Type != "folder" && item.Type != "media") || item.Version < 0 {
+			return ErrInvalidInput
+		}
+		itemKey := item.Type + ":" + item.ID.String()
+		if _, exists := seenItems[itemKey]; exists {
+			return ErrInvalidInput
+		}
+		seenItems[itemKey] = struct{}{}
 	}
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -940,7 +1018,8 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 	var targetDepth int
 	err = tx.QueryRow(ctx, `
 		SELECT depth FROM folders
-		WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
+		WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
+		FOR UPDATE`,
 		*targetFolderID, ownerID).Scan(&targetDepth)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -949,32 +1028,54 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 		return err
 	}
 
+	alreadyAtTarget := make(map[string]bool, len(items))
 	for _, item := range items {
 		if item.Type == "folder" {
 			var itemDepth int
 			var itemVersion int
+			var itemParentID *uuid.UUID
+			var itemIsRoot bool
 			err := tx.QueryRow(ctx, `
-				SELECT depth, version FROM folders
+				SELECT depth, version, parent_id, is_root FROM folders
 				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-				item.ID, ownerID).Scan(&itemDepth, &itemVersion)
+				item.ID, ownerID).Scan(&itemDepth, &itemVersion, &itemParentID, &itemIsRoot)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
 			if err != nil {
 				return err
 			}
-			if item.Version != 0 && item.Version != itemVersion {
-				return ErrConflict
-			}
-			if item.ID == *targetFolderID {
+			if itemIsRoot || item.ID == *targetFolderID {
 				return ErrInvalidInput
 			}
+			if item.Version != 0 && item.Version != itemVersion {
+				return ErrConflict
+			}
+			alreadyAtTarget[item.Type+":"+item.ID.String()] =
+				itemParentID != nil && *itemParentID == *targetFolderID
+			var deepestDescendantDepth int
+			if err := tx.QueryRow(ctx, `
+				WITH RECURSIVE subtree AS (
+					SELECT id, depth FROM folders WHERE id = $1 AND owner_id = $2
+					UNION ALL
+					SELECT child.id, child.depth
+					FROM folders child JOIN subtree ancestor ON child.parent_id = ancestor.id
+					WHERE child.owner_id = $2 AND child.trashed_at IS NULL
+				)
+				SELECT COALESCE(MAX(depth), $3) FROM subtree`,
+				item.ID, ownerID, itemDepth).Scan(&deepestDescendantDepth); err != nil {
+				return err
+			}
+			if targetDepth+1+deepestDescendantDepth-itemDepth > r.limits.MaxDepth {
+				return ErrDepthExceeded
+			}
 		} else {
+			var itemParentID *uuid.UUID
 			var itemVersion int
 			err := tx.QueryRow(ctx, `
-				SELECT version FROM video
+				SELECT folder_id, version FROM video
 				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-				item.ID, ownerID).Scan(&itemVersion)
+				item.ID, ownerID).Scan(&itemParentID, &itemVersion)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
@@ -984,10 +1085,32 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 			if item.Version != 0 && item.Version != itemVersion {
 				return ErrConflict
 			}
+			alreadyAtTarget[item.Type+":"+item.ID.String()] =
+				itemParentID != nil && *itemParentID == *targetFolderID
 		}
 	}
 
+	var targetItemCount int
+	if err := tx.QueryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM folders WHERE owner_id = $1 AND parent_id = $2 AND trashed_at IS NULL)
+			+ (SELECT COUNT(*) FROM video WHERE owner_id = $1 AND folder_id = $2 AND trashed_at IS NULL)`,
+		ownerID, targetFolderID).Scan(&targetItemCount); err != nil {
+		return err
+	}
 	for _, item := range items {
+		if !alreadyAtTarget[item.Type+":"+item.ID.String()] {
+			targetItemCount++
+		}
+	}
+	if targetItemCount > r.limits.MaxItemsPerFolder {
+		return ErrItemsLimitExceeded
+	}
+
+	for _, item := range items {
+		if alreadyAtTarget[item.Type+":"+item.ID.String()] {
+			continue
+		}
 		if item.Type == "folder" {
 			current := targetFolderID
 			for current != nil {
@@ -1014,7 +1137,10 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 				item.ID, ownerID).Scan(&itemName); err != nil {
 				return err
 			}
-			finalName := r.nextAvailableName(ctx, ownerID, *targetFolderID, itemName)
+			finalName, err := r.nextAvailableName(ctx, tx, ownerID, *targetFolderID, itemName)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `
 				UPDATE folders
 				SET parent_id = $3, depth = $4, name = $5,

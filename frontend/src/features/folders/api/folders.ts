@@ -186,8 +186,11 @@ export function batchMoveItems(
   items: { type: "folder" | "media"; id: string; version?: number }[],
   targetParentId: string | null,
 ) {
-  return apiClient<{ affectedCount: number }>("/api/library/items/batch-move", {
-    method: "POST",
-    body: JSON.stringify({ items, targetParentId }),
-  });
+  return apiClient<{ data: BackendLibraryItem[]; meta: { requestId: string } }>(
+    "/api/library/items/batch-move",
+    {
+      method: "POST",
+      body: JSON.stringify({ items, targetParentId }),
+    },
+  );
 }

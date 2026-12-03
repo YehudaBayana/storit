@@ -78,3 +78,37 @@ export function filterAndSortLibraryItems(
     );
   });
 }
+
+export function getMoveFolderOptions(
+  nodes: { id: string; name: string; parentId: string | null; depth: number }[],
+  itemId: string,
+  currentParentId: string | null,
+) {
+  const descendants = new Set<string>();
+  const pendingParentIds = [itemId];
+  const childrenByParentId = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (!node.parentId) continue;
+    const children = childrenByParentId.get(node.parentId) ?? [];
+    children.push(node.id);
+    childrenByParentId.set(node.parentId, children);
+  }
+  while (pendingParentIds.length > 0) {
+    const parentId = pendingParentIds.pop();
+    if (!parentId) continue;
+    for (const childId of childrenByParentId.get(parentId) ?? []) {
+      if (descendants.has(childId)) continue;
+      descendants.add(childId);
+      pendingParentIds.push(childId);
+    }
+  }
+
+  return nodes
+    .filter(
+      (node) => node.id !== itemId && !descendants.has(node.id) && node.id !== currentParentId,
+    )
+    .map((node) => ({
+      value: node.id,
+      label: `${"  ".repeat(node.depth)}${node.name}`,
+    }));
+}

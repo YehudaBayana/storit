@@ -40,11 +40,74 @@ export interface LibraryFolderPath {
   }[];
 }
 
+export interface LibraryFolderMutationResult {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  is_root: boolean;
+  depth: number;
+  version: number;
+}
+
 interface ApiEnvelope<T> {
   data: T;
   meta: {
     requestId: string;
   };
+}
+
+export async function createLibraryFolder(input: { parentId: string | null; name: string }) {
+  const response = await apiClient<ApiEnvelope<LibraryFolderMutationResult>>(
+    "/api/library/folders",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+  return response.data;
+}
+
+export async function renameLibraryFolder(
+  folderId: string,
+  input: { name: string; version: number },
+) {
+  const response = await apiClient<ApiEnvelope<LibraryFolderMutationResult>>(
+    `/api/library/folders/${encodeURIComponent(folderId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  );
+  return response.data;
+}
+
+export async function moveLibraryFolder(
+  folderId: string,
+  input: { targetParentId: string; version: number },
+) {
+  const response = await apiClient<ApiEnvelope<LibraryFolderMutationResult>>(
+    `/api/library/folders/${encodeURIComponent(folderId)}/move`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+  return response.data;
+}
+
+export function moveLibraryMedia(
+  mediaId: string,
+  input: { targetParentId: string; version: number },
+) {
+  return apiClient<void>("/api/library/move", {
+    method: "POST",
+    body: JSON.stringify({
+      item_id: mediaId,
+      item_type: "media",
+      target_folder_id: input.targetParentId,
+      version: input.version,
+    }),
+  });
 }
 
 export async function getFolderTree(rootId?: string, depth = 2) {

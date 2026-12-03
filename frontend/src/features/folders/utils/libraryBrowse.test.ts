@@ -1,4 +1,4 @@
-import { filterAndSortLibraryItems } from "./libraryBrowse";
+import { filterAndSortLibraryItems, getMoveFolderOptions } from "./libraryBrowse";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 
 const items: LibraryBrowseItem[] = [
@@ -25,6 +25,22 @@ describe("filterAndSortLibraryItems", () => {
     expect(
       filterAndSortLibraryItems(items, "BETA", "name-asc", true).map((item) => item.id),
     ).toEqual(["media"]);
+  });
+
+  describe("getMoveFolderOptions", () => {
+    it("omits the source folder, its descendants, and its current parent", () => {
+      const nodes = [
+        { id: "root", name: "Library", parentId: null, depth: 0 },
+        { id: "source", name: "Source", parentId: "root", depth: 1 },
+        { id: "child", name: "Child", parentId: "source", depth: 2 },
+        { id: "grandchild", name: "Grandchild", parentId: "child", depth: 3 },
+        { id: "sibling", name: "Sibling", parentId: "root", depth: 1 },
+      ];
+
+      expect(getMoveFolderOptions(nodes, "source", "root").map((option) => option.value)).toEqual([
+        "sibling",
+      ]);
+    });
   });
 
   it("sorts folders first by default and supports disabling that preference", () => {
