@@ -22,10 +22,10 @@ import { FiChevronRight, FiFolderPlus, FiGrid, FiList, FiMenu, FiRefreshCw } fro
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { ApiError } from "@/core/http/ApiError";
 import { useGetCurrentUser } from "@/features/auth/query/useAuth";
-import { toastDurationMs, useToastStore } from "@/store/useToastStore";
+import { useToastStore } from "@/store/useToastStore";
 import { LibrarySidebar } from "./LibrarySidebar";
 import { LibraryItemCard } from "./LibraryItemCard";
-import { useBatchTrashItems } from "../query/useFolders";
+import { useBatchTrashItems, useRestoreLibraryItem } from "../query/useFolders";
 import {
   useCreateLibraryFolder,
   useLibraryContents,
@@ -35,7 +35,9 @@ import {
   useMoveLibraryFolder,
   useRenameLibraryFolder,
 } from "../query/useLibraryBrowse";
+import { getLibraryContents } from "../api/libraryBrowse";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
+import { useFolderUndo } from "../hooks/useFolderUndo";
 import { LibraryMoveDestinationTree } from "./LibraryMoveDestinationTree";
 import {
   filterAndSortLibraryItems,
@@ -58,13 +60,6 @@ interface LibraryPreferences {
 type FolderEditorState =
   | { kind: "create"; error: string | null; idempotencyKey: string }
   | { kind: "rename"; item: LibraryBrowseItem; error: string | null };
-
-interface MoveUndoEntry {
-  item: LibraryBrowseItem;
-  originalParentId: string | null;
-  versionAfterMove: number;
-  expiresAt: number;
-}
 
 const defaultPreferences: LibraryPreferences = {
   viewMode: "grid",
@@ -114,6 +109,7 @@ function isNotFound(error: unknown) {
 export function LibraryView({ folderId }: LibraryViewProps) {
   const router = useRouter();
   const currentUserQuery = useGetCurrentUser();
+  const registerUndo = useFolderUndo(currentUserQuery.data?.user.id ?? null);
   const isMobile = useMediaQuery("(max-width: 48em)");
   const preferenceKey = `storit-library-preferences:${currentUserQuery.data?.user.id ?? "default"}`;
   const lastFolderKey = `storit-library-last-folder:${currentUserQuery.data?.user.id ?? "default"}`;
@@ -147,7 +143,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const [destinationFolderName, setDestinationFolderName] = useState("Untitled Folder");
   const [showDestinationFolderEditor, setShowDestinationFolderEditor] = useState(false);
   const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
-  const undoStack = useRef<MoveUndoEntry[]>([]);
   const resizeStart = useRef<{ pointerX: number; width: number } | null>(null);
   const restoredInitialFolder = useRef(false);
   const serverSort = getServerSort(preferences.sortOption);
@@ -163,7 +158,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const renameFolderMutation = useRenameLibraryFolder();
   const moveLibraryItemMutation = useMoveLibraryFolder();
   const batchTrashMutation = useBatchTrashItems();
-  const showSuccessToast = useToastStore((state) => state.success);
+  const restoreLibraryItemMutation = useRestoreLibraryItem();
   const showErrorToast = useToastStore((state) => state.error);
 
   useEffect(() => {
@@ -357,9 +352,20 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         idempotencyKey: folderEditor.idempotencyKey,
       },
       {
-        onSuccess: () => {
+        onSuccess: (folder) => {
           cancelFolderEditor();
-          showSuccessToast("Folder created");
+          registerUndo("Folder created", async () => {
+            const contents = await getLibraryContents(folder.id, {
+              sort: "name",
+              direction: "asc",
+            });
+            if (contents.data.length > 0 || contents.meta.nextCursor) {
+              throw new Error("This folder is no longer empty; it can't be undone.");
+            }
+            await batchTrashMutation.mutateAsync([
+              { type: "folder", id: folder.id, version: folder.version },
+            ]);
+          });
         },
         onError: (error) => {
           setFolderEditor({
@@ -388,9 +394,15 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     renameFolderMutation.mutate(
       { folderId: item.id, name, version: item.version },
       {
-        onSuccess: () => {
+        onSuccess: (renamedFolder) => {
           cancelFolderEditor();
-          showSuccessToast("Folder renamed");
+          registerUndo("Folder renamed", async () => {
+            await renameFolderMutation.mutateAsync({
+              folderId: item.id,
+              name: item.name,
+              version: renamedFolder.version,
+            });
+          });
         },
         onError: (error) => {
           if (error instanceof ApiError && error.code === "VERSION_CONFLICT") {
@@ -417,58 +429,22 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   }, []);
 
   const trashLibraryItem = useCallback(
-    (item: LibraryBrowseItem) => {
-      batchTrashMutation.mutate([{ type: item.item_type, id: item.id, version: item.version }], {
-        onSuccess: () => showSuccessToast(`Moved "${item.name}" to Trash`),
-        onError: (error) => showErrorToast(error.message || "Couldn't move item to Trash."),
-      });
-    },
-    [batchTrashMutation, showErrorToast, showSuccessToast],
-  );
-
-  const undoMove = useCallback(
-    async (entry: MoveUndoEntry) => {
-      const currentUndoStack = undoStack.current;
-      const entryIndex = currentUndoStack.indexOf(entry);
-      if (entryIndex < 0) {
-        showErrorToast("This move can no longer be undone.");
-        return;
-      }
-      if (entryIndex !== currentUndoStack.length - 1) {
-        showErrorToast("Undo newer moves first.");
-        return;
-      }
-      currentUndoStack.pop();
-      if (Date.now() > entry.expiresAt) {
-        showErrorToast("The move undo window has expired.");
-        return;
-      }
-      if (!entry.originalParentId) {
-        showErrorToast("The original folder is unavailable; couldn't undo the move.");
-        return;
-      }
+    async (item: LibraryBrowseItem) => {
       try {
-        await moveLibraryItemMutation.mutateAsync({
-          item: {
-            id: entry.item.id,
-            item_type: entry.item.item_type,
-            version: entry.versionAfterMove,
-          },
-          targetParentId: entry.originalParentId,
-          idempotencyKey: window.crypto.randomUUID(),
+        await batchTrashMutation.mutateAsync([
+          { type: item.item_type, id: item.id, version: item.version },
+        ]);
+        registerUndo(`Moved "${item.name}" to Trash`, async () => {
+          await restoreLibraryItemMutation.mutateAsync({
+            item_id: item.id,
+            item_type: item.item_type === "folder" ? "folder" : "video",
+          });
         });
-        showSuccessToast(`Moved "${entry.item.name}" back`);
       } catch (error) {
-        const message =
-          error instanceof ApiError && error.status === 404
-            ? "The original folder no longer exists; couldn't undo the move."
-            : error instanceof Error
-              ? error.message
-              : "Couldn't undo the move. The item may have changed.";
-        showErrorToast(message);
+        showErrorToast(error instanceof Error ? error.message : "Couldn't move item to Trash.");
       }
     },
-    [moveLibraryItemMutation, showErrorToast, showSuccessToast],
+    [batchTrashMutation, registerUndo, restoreLibraryItemMutation, showErrorToast],
   );
 
   const submitMoveItem = (event: FormEvent) => {
@@ -478,21 +454,28 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       { item: moveItem, targetParentId, idempotencyKey: moveIdempotencyKey },
       {
         onSuccess: (movedItem) => {
-          const undoEntry: MoveUndoEntry = {
-            item: moveItem,
-            originalParentId: moveItem.folder_id ?? null,
-            versionAfterMove: movedItem?.version ?? moveItem.version + 1,
-            expiresAt: Date.now() + toastDurationMs,
-          };
-          undoStack.current = [...undoStack.current, undoEntry].slice(-20);
+          const originalParentId = moveItem.folder_id ?? null;
           setMoveItem(null);
           setTargetParentId(null);
           setMoveIdempotencyKey("");
-          showSuccessToast(
+          registerUndo(
             movedItem && movedItem.name !== moveItem.name
               ? `Moved and renamed to ${movedItem.name}`
               : "Item moved",
-            { label: "Undo", onClick: () => void undoMove(undoEntry) },
+            async () => {
+              if (!originalParentId) {
+                throw new Error("The original folder is unavailable; couldn't undo the move.");
+              }
+              await moveLibraryItemMutation.mutateAsync({
+                item: {
+                  id: moveItem.id,
+                  item_type: moveItem.item_type,
+                  version: movedItem?.version ?? moveItem.version + 1,
+                },
+                targetParentId: originalParentId,
+                idempotencyKey: window.crypto.randomUUID(),
+              });
+            },
           );
         },
         onError: (error) => showErrorToast(error.message || "Couldn't move item."),
@@ -559,12 +542,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         openMoveDialog(focusedItem);
         return;
       }
-      if (!event.shiftKey && key === "z") {
-        const latestUndo = undoStack.current.at(-1);
-        if (!latestUndo) return;
-        event.preventDefault();
-        void undoMove(latestUndo);
-      }
     };
     window.addEventListener("keydown", handleMoveAndUndoShortcuts);
     return () => window.removeEventListener("keydown", handleMoveAndUndoShortcuts);
@@ -574,7 +551,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     moveItem,
     openMoveDialog,
     trashLibraryItem,
-    undoMove,
     visibleItemsWithPendingFolder,
   ]);
 

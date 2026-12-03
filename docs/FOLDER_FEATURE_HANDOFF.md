@@ -24,16 +24,19 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   metadata, size-aware permanent-delete confirmation, surfaced storage failures,
   and an hourly retrying purge worker. The library exposes Trash actions, counts,
   retention details, restore, and confirmation flows.
+- Phase 5 Interactions: **done**. Added a per-user in-session undo stack (20 actions)
+  for move, rename, empty-folder create, trash, and restore. Cmd/Ctrl+Z ignores
+  editable fields; undo toasts persist while hovered/focused.
 
 ## Risks and verification
 
-- `frontend/yarn verify` passes (build, lint, formatting, 5 suites/27 tests).
+- `frontend/yarn verify` passes (build, lint, formatting, 6 suites/29 tests).
 - `cd backend && go test ./...` passes.
 - `yarn test-server` remains blocked by Yarn parsing `${DB_URL/.../...}`. The focused
   Trash integration test compiles but cannot connect to local PostgreSQL:
   authentication fails for `postgres`; its runtime assertions remain unverified.
-- Move undo is version-checked; rename, empty-folder-create, trash, and restore undo
-  remain for the Interactions phase.
+- Undo rename/move checks server versions; undoing folder creation first verifies
+  that the folder is still empty. Undo failures are surfaced to the user.
 - The read API omits media size metadata; size sorting is disabled and list sizes
   show unavailable.
 - Historical risk remains: migration 000012 creates unused `folders_v2`, and its
@@ -44,10 +47,10 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 ## Phases
 
 2. Browse UI **done** → 3. Mutations **done** → 4. Trash implemented
-   (integration verification pending) → 5. Interactions → 6. Polish.
+   (integration verification pending) → 5. Interactions **done** → 6. Polish.
 
-Next action: rerun the focused Trash integration test with a working test database,
-then implement Phase 5 Interactions only.
+Next action: implement Phase 6 Polish; rerun the focused Trash integration test when
+a working test database is available.
 
 ## Agent method
 
@@ -58,9 +61,8 @@ commands, then record verified outcomes, blockers, and one next action.
 ## Paste-ready continuation prompt
 
 ```text
-Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. First verify
-Phase 4 Trash with a working test database, then implement Phase 5 Interactions only;
-read the relevant spec sections and applicable
+Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. Implement
+Phase 6 Polish only; read the relevant spec sections and applicable
 AGENTS.md. Add focused tests, preserve unrelated work, run both required verification
 commands, and update this handoff with concise verified progress, blockers, and next action.
 ```

@@ -20,7 +20,6 @@ import {
   useFolderContents,
   useCreateFolder,
   useUpdateFolder,
-  useDeleteFolder,
   useMoveLibraryItem,
   useRestoreLibraryItem,
   useEmptyTrash,
@@ -30,7 +29,8 @@ import {
   useBatchMoveItems,
   useTrashItemCount,
 } from "../query/useFolders";
-import { LibraryItem } from "../api/folders";
+import { getFolderContents, LibraryItem } from "../api/folders";
+import { useGetCurrentUser } from "@/features/auth/query/useAuth";
 import { useToastStore } from "@/store/useToastStore";
 import { LibraryItemTile } from "./LibraryItemTile";
 import { useVideoPlayerStore } from "@/store/useVideoPlayerStore";
@@ -41,12 +41,15 @@ import { FolderItemMenu } from "./FolderItemMenu";
 import { useFolderKeyboardShortcuts } from "../hooks/useFolderKeyboardShortcuts";
 import { useFolderUpload } from "../hooks/useFolderUpload";
 import { useFolderBreadcrumbs } from "../hooks/useFolderBreadcrumbs";
+import { useFolderUndo } from "../hooks/useFolderUndo";
 import { FiFolder } from "react-icons/fi";
 
 const trashTypedConfirmationItemLimit = 1000;
 
 export function FolderView() {
   const router = useRouter();
+  const currentUserQuery = useGetCurrentUser();
+  const registerUndo = useFolderUndo(currentUserQuery.data?.user.id ?? null);
   const playVideo = useVideoPlayerStore((state) => state.playVideo);
   const searchParams = useSearchParams();
   const params = useParams<{ id?: string }>();
@@ -90,7 +93,6 @@ export function FolderView() {
 
   const createFolderMut = useCreateFolder();
   const updateFolderMut = useUpdateFolder();
-  const deleteFolderMut = useDeleteFolder();
   const moveItemMut = useMoveLibraryItem();
   const restoreItemMut = useRestoreLibraryItem();
   const emptyTrashMut = useEmptyTrash();
@@ -119,9 +121,18 @@ export function FolderView() {
     createFolderMut.mutate(
       { name: newFolderName, parent_id: currentFolderID },
       {
-        onSuccess: () => {
+        onSuccess: (folder) => {
           setNewFolderName("");
           setCreateModalOpen(false);
+          registerUndo("Folder created", async () => {
+            const contents = await getFolderContents(folder.id);
+            if (contents.length > 0) {
+              throw new Error("This folder is no longer empty; it can't be undone.");
+            }
+            await batchTrashMut.mutateAsync([
+              { type: "folder", id: folder.id, version: folder.version },
+            ]);
+          });
         },
       },
     );
@@ -142,7 +153,18 @@ export function FolderView() {
     createFolderMut.mutate(
       { name: trimmedName, parent_id: currentFolderID },
       {
-        onSuccess: () => setInlineFolder(null),
+        onSuccess: (folder) => {
+          setInlineFolder(null);
+          registerUndo("Folder created", async () => {
+            const contents = await getFolderContents(folder.id);
+            if (contents.length > 0) {
+              throw new Error("This folder is no longer empty; it can't be undone.");
+            }
+            await batchTrashMut.mutateAsync([
+              { type: "folder", id: folder.id, version: folder.version },
+            ]);
+          });
+        },
         onError: () => setInlineFolder(null),
       },
     );
@@ -153,9 +175,15 @@ export function FolderView() {
     updateFolderMut.mutate(
       { id: item.id, patch: { name: renameValue, version: item.version } },
       {
-        onSuccess: () => {
+        onSuccess: (renamedFolder) => {
           setRenameFolderID(null);
           setRenameValue("");
+          registerUndo("Folder renamed", async () => {
+            await updateFolderMut.mutateAsync({
+              id: item.id,
+              patch: { name: item.name, version: renamedFolder.version },
+            });
+          });
         },
       },
     );
@@ -194,11 +222,38 @@ export function FolderView() {
     if (selectedItems.length === 0) return;
     batchTrashMut.mutate(selectedItems, {
       onSuccess: () => {
-        showToast(`Moved ${selectedItems.length} item(s) to Trash.`);
         setSelectedIDs(new Set());
+        registerUndo(`Moved ${selectedItems.length} item(s) to Trash.`, async () => {
+          for (const item of selectedItems) {
+            await restoreItemMut.mutateAsync({
+              item_id: item.id,
+              item_type: item.type === "folder" ? "folder" : "video",
+            });
+          }
+        });
       },
       onError: (error) => showErrorToast(error.message || "Couldn't move selected items to Trash."),
     });
+  };
+
+  const trashItem = async (item: LibraryItem) => {
+    try {
+      await batchTrashMut.mutateAsync([
+        {
+          type: item.type === "folder" ? "folder" : "media",
+          id: item.id,
+          version: item.version,
+        },
+      ]);
+      registerUndo(`Moved "${item.name}" to Trash`, async () => {
+        await restoreItemMut.mutateAsync({
+          item_id: item.id,
+          item_type: item.type,
+        });
+      });
+    } catch (error) {
+      showErrorToast(error instanceof Error ? error.message : "Couldn't move item to Trash.");
+    }
   };
 
   useFolderKeyboardShortcuts({
@@ -518,7 +573,16 @@ export function FolderView() {
                             restoreItemMut.mutate(
                               { item_id: itm.id, item_type: itm.type },
                               {
-                                onSuccess: () => showToast(`Restored "${itm.name}"`),
+                                onSuccess: () => {
+                                  registerUndo(`Restored "${itm.name}"`, async () => {
+                                    await batchTrashMut.mutateAsync([
+                                      {
+                                        type: itm.type === "folder" ? "folder" : "media",
+                                        id: itm.id,
+                                      },
+                                    ]);
+                                  });
+                                },
                                 onError: (error) =>
                                   showErrorToast(error.message || "Couldn't restore this item."),
                               },
@@ -531,26 +595,11 @@ export function FolderView() {
                           }}
                           onDeleteFolder={(itm) => {
                             if (itm.type === "folder") {
-                              deleteFolderMut.mutate(
-                                { id: itm.id },
-                                {
-                                  onSuccess: () => showToast(`Moved "${itm.name}" to Trash`),
-                                  onError: (error) =>
-                                    showErrorToast(error.message || "Couldn't move item to Trash."),
-                                },
-                              );
+                              void trashItem(itm);
                             }
                           }}
                           onDeleteVideo={() => {
-                            const videoId = item.video?.id ?? item.id;
-                            deleteFolderMut.mutate(
-                              { id: videoId, itemType: "video" },
-                              {
-                                onSuccess: () => showToast(`Moved "${item.name}" to Trash`),
-                                onError: (error) =>
-                                  showErrorToast(error.message || "Couldn't move item to Trash."),
-                              },
-                            );
+                            void trashItem(item);
                           }}
                           onMoveTo={handleMoveItemTo}
                           onOpenMoveModal={(itm) => {

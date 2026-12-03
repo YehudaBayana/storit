@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Box, Button, Group, Notification, Stack, Text } from "@mantine/core";
-import { toastDurationMs, useToastStore } from "@/store/useToastStore";
+import { useToastStore } from "@/store/useToastStore";
 import type { Toast } from "@/store/useToastStore";
 
 const toastColors = {
@@ -14,6 +14,9 @@ const toastColors = {
 
 function ToastItem({ toast }: { toast: Toast }) {
   const removeToast = useToastStore((state) => state.removeToast);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocused, setIsFocused] = useState(false);
+  const isPaused = Boolean(toast.action && (isHovered || isFocused));
 
   const handleAction = () => {
     toast.action?.onClick();
@@ -21,14 +24,19 @@ function ToastItem({ toast }: { toast: Toast }) {
   };
 
   useEffect(() => {
-    const timeoutId = window.setTimeout(() => removeToast(toast.id), toastDurationMs);
+    if (isPaused) return;
+    const timeoutId = window.setTimeout(() => removeToast(toast.id), toast.durationMs);
     return () => window.clearTimeout(timeoutId);
-  }, [removeToast, toast.id]);
+  }, [isPaused, removeToast, toast.durationMs, toast.id]);
 
   return (
     <Notification
       color={toastColors[toast.variant]}
       onClose={() => removeToast(toast.id)}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      onFocusCapture={() => setIsFocused(true)}
+      onBlurCapture={() => setIsFocused(false)}
       title={toast.variant[0].toLocaleUpperCase() + toast.variant.slice(1)}
     >
       <Group justify="space-between" wrap="nowrap" gap="md">
