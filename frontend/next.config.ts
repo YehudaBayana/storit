@@ -14,6 +14,7 @@ const withBundleAnalyzer = bundleAnalyzer({
 const nextConfig: NextConfig = {
   reactStrictMode: false,
   experimental: {
+    agentUpgrade: "security",
     optimizePackageImports: ["@mantine/core", "@mantine/hooks"],
   },
   turbopack: {
