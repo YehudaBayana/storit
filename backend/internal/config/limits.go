@@ -67,6 +67,10 @@ const (
 	MinimumFolderContentsPageSize     = 1
 	DefaultFolderContentsPageSize     = 200
 	MaxFolderContentsPageSize         = 500
+	FolderMutationRequestsPerMinute   = 60
+	FolderBatchMovesPerMinute         = 10
+	FolderMutationRateWindow          = time.Minute
+	MaxFolderIdempotencyKeyLength     = 128
 )
 
 // Auth.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"backend/internal/auth"
 	"backend/internal/config"
@@ -28,6 +29,48 @@ func NewHandler(repo *Repository, stores ...storage.Storage) *Handler {
 		handler.store = stores[0]
 	}
 	return handler
+}
+
+func (h *Handler) allowMutation(
+	responseWriter http.ResponseWriter,
+	request *http.Request,
+	ownerID uuid.UUID,
+	batchMove bool,
+) bool {
+	allowed, retryAt, err := h.repo.ConsumeMutationRateLimit(
+		request.Context(),
+		ownerID,
+		"mutations",
+		config.FolderMutationRequestsPerMinute,
+	)
+	if err != nil {
+		writeLibraryFolderMutationError(responseWriter, err)
+		return false
+	}
+	if !allowed {
+		responseWriter.Header().Set("Retry-After", strconv.Itoa(max(1, int(time.Until(retryAt).Seconds()))))
+		httputil.WriteError(responseWriter, http.StatusTooManyRequests, "RATE_LIMITED", "too many folder mutations")
+		return false
+	}
+	if !batchMove {
+		return true
+	}
+	allowed, retryAt, err = h.repo.ConsumeMutationRateLimit(
+		request.Context(),
+		ownerID,
+		"batch-moves",
+		config.FolderBatchMovesPerMinute,
+	)
+	if err != nil {
+		writeLibraryFolderMutationError(responseWriter, err)
+		return false
+	}
+	if !allowed {
+		responseWriter.Header().Set("Retry-After", strconv.Itoa(max(1, int(time.Until(retryAt).Seconds()))))
+		httputil.WriteError(responseWriter, http.StatusTooManyRequests, "RATE_LIMITED", "too many batch moves")
+		return false
+	}
+	return true
 }
 
 func (h *Handler) HandleRoot(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +134,9 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	userID, ok := auth.UserIDFrom(r.Context())
 	if !ok {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		return
+	}
+	if !h.allowMutation(w, r, userID, false) {
 		return
 	}
 
@@ -157,6 +203,9 @@ func (h *Handler) HandleLibraryCreate(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
 		return
 	}
+	if !h.allowMutation(w, r, userID, false) {
+		return
+	}
 	var request CreateLibraryFolderRequest
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body")
@@ -171,7 +220,7 @@ func (h *Handler) HandleLibraryCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		parentID = &root.ID
 	}
-	folder, err := h.repo.Create(r.Context(), userID, parentID, request.Name)
+	folder, err := h.repo.Create(r.Context(), userID, parentID, request.Name, request.IdempotencyKey)
 	if err != nil {
 		writeLibraryFolderMutationError(w, err)
 		return
@@ -186,6 +235,9 @@ func (h *Handler) HandleLibraryRename(w http.ResponseWriter, r *http.Request) {
 	userID, ok := auth.UserIDFrom(r.Context())
 	if !ok {
 		httputil.WriteError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	if !h.allowMutation(w, r, userID, false) {
 		return
 	}
 	folderID, err := uuid.Parse(r.PathValue("id"))
@@ -228,6 +280,9 @@ func (h *Handler) HandleLibraryMove(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
 		return
 	}
+	if !h.allowMutation(w, r, userID, false) {
+		return
+	}
 	folderID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "FOLDER_NOT_FOUND", "folder not found")
@@ -242,7 +297,14 @@ func (h *Handler) HandleLibraryMove(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "target parent and folder version are required")
 		return
 	}
-	folder, err := h.repo.MoveFolder(r.Context(), userID, folderID, request.TargetParentID, request.Version)
+	folder, err := h.repo.MoveFolder(
+		r.Context(),
+		userID,
+		folderID,
+		request.TargetParentID,
+		request.Version,
+		request.IdempotencyKey,
+	)
 	if err != nil {
 		writeLibraryFolderMutationError(w, err)
 		return
@@ -304,6 +366,9 @@ func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
 	}
+	if !h.allowMutation(w, r, userID, false) {
+		return
+	}
 
 	folderIDStr := r.PathValue("id")
 	folderID, err := uuid.Parse(folderIDStr)
@@ -354,6 +419,9 @@ func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
 	}
+	if !h.allowMutation(w, r, userID, false) {
+		return
+	}
 
 	var req MoveItemRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -361,7 +429,15 @@ func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.repo.MoveItem(r.Context(), userID, req.ItemID, req.ItemType, req.TargetFolderID, req.Version)
+	err := h.repo.MoveItem(
+		r.Context(),
+		userID,
+		req.ItemID,
+		req.ItemType,
+		req.TargetFolderID,
+		req.Version,
+		req.IdempotencyKey,
+	)
 	if errors.Is(err, ErrNotFound) {
 		httputil.WriteError(w, http.StatusNotFound, "not_found", "item or target folder not found")
 		return
@@ -394,6 +470,9 @@ func (h *Handler) HandleTrash(w http.ResponseWriter, r *http.Request) {
 	userID, ok := auth.UserIDFrom(r.Context())
 	if !ok {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		return
+	}
+	if !h.allowMutation(w, r, userID, false) {
 		return
 	}
 
@@ -448,6 +527,9 @@ func (h *Handler) HandleRestoreTrash(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
 	}
+	if !h.allowMutation(w, r, userID, false) {
+		return
+	}
 	batchID, err := uuid.Parse(r.PathValue("batchId"))
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "trash_batch_not_found", "trash batch not found")
@@ -467,6 +549,9 @@ func (h *Handler) HandlePurgeTrash(w http.ResponseWriter, r *http.Request) {
 	userID, ok := auth.UserIDFrom(r.Context())
 	if !ok {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		return
+	}
+	if !h.allowMutation(w, r, userID, false) {
 		return
 	}
 	batchID, err := uuid.Parse(r.PathValue("batchId"))
@@ -501,6 +586,9 @@ func (h *Handler) HandleEmptyTrash(w http.ResponseWriter, r *http.Request) {
 	userID, ok := auth.UserIDFrom(r.Context())
 	if !ok {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		return
+	}
+	if !h.allowMutation(w, r, userID, false) {
 		return
 	}
 	var confirmation struct {
@@ -540,6 +628,9 @@ func (h *Handler) HandleRestoreItem(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
 	}
+	if !h.allowMutation(w, r, userID, false) {
+		return
+	}
 	var req RestoreItemRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid request body")
@@ -567,6 +658,9 @@ func (h *Handler) HandleBatchMove(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
 	}
+	if !h.allowMutation(w, r, userID, true) {
+		return
+	}
 	var req BatchMoveRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid request body")
@@ -585,7 +679,7 @@ func (h *Handler) HandleBatchMove(w http.ResponseWriter, r *http.Request) {
 		}
 		targetFolderID = &root.ID
 	}
-	if err := h.repo.BatchMove(r.Context(), userID, req.Items, targetFolderID); err != nil {
+	if err := h.repo.BatchMove(r.Context(), userID, req.Items, targetFolderID, req.IdempotencyKey); err != nil {
 		writeLibraryFolderMutationError(w, err)
 		return
 	}
@@ -614,6 +708,9 @@ func (h *Handler) HandleBatchTrash(w http.ResponseWriter, r *http.Request) {
 	userID, ok := auth.UserIDFrom(r.Context())
 	if !ok {
 		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		return
+	}
+	if !h.allowMutation(w, r, userID, false) {
 		return
 	}
 	var req BatchTrashRequest

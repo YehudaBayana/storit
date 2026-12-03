@@ -1,4 +1,8 @@
-import { filterAndSortLibraryItems, getMoveFolderOptions } from "./libraryBrowse";
+import {
+  filterAndSortLibraryItems,
+  getMoveFolderOptions,
+  validateFolderName,
+} from "./libraryBrowse";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 
 const items: LibraryBrowseItem[] = [
@@ -41,6 +45,19 @@ describe("filterAndSortLibraryItems", () => {
         "sibling",
       ]);
     });
+
+    it("omits destinations that are full or would exceed the depth limit", () => {
+      const nodes = [
+        { id: "root", name: "Library", parentId: null, depth: 0, childCount: 1 },
+        { id: "parent", name: "Parent", parentId: "root", depth: 1, childCount: 10 },
+        { id: "available", name: "Available", parentId: "root", depth: 1, childCount: 0 },
+        { id: "deep", name: "Deep", parentId: "available", depth: 2, childCount: 0 },
+      ];
+
+      expect(
+        getMoveFolderOptions(nodes, "media", "root", "media", 2, 10).map((option) => option.value),
+      ).toEqual(["available"]);
+    });
   });
 
   it("sorts folders first by default and supports disabling that preference", () => {
@@ -51,5 +68,23 @@ describe("filterAndSortLibraryItems", () => {
     expect(filterAndSortLibraryItems(items, "", "name-desc", false).map((item) => item.id)).toEqual(
       ["media", "folder"],
     );
+  });
+});
+
+describe("validateFolderName", () => {
+  it("allows Unicode names and trims Unicode whitespace", () => {
+    expect(validateFolderName("　📁مرحبا  ")).toBeNull();
+  });
+
+  it.each(["", " . ", "..", "a/b", "a\\b", "bad\u0000name", "bad\u202ename"])(
+    "rejects invalid folder name %j",
+    (name) => {
+      expect(validateFolderName(name)).not.toBeNull();
+    },
+  );
+
+  it("counts Unicode code points when enforcing the name limit", () => {
+    expect(validateFolderName("📁📁", 1)).not.toBeNull();
+    expect(validateFolderName("📁", 1)).toBeNull();
   });
 });

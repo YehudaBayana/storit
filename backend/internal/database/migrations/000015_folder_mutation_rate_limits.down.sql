@@ -1,0 +1,1 @@
+DROP TABLE folder_mutation_rate_limits;

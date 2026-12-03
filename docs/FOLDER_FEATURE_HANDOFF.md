@@ -11,18 +11,20 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 - Phase 2 browse UI: **done**. Added `/library` browsing with lazy tree navigation,
   breadcrumbs, paginated mixed contents, current-folder search, and persisted view/
   sort preferences. Legacy `/folders` routes remain available.
-- Phase 3 mutations: **in progress**. Added library create/rename/move endpoints,
-  version and owner checks, move validation/conflict renaming, and basic `/library`
-  create/rename/move controls. Legacy `/api/folders` routes remain unchanged.
+- Phase 3 mutations: **in progress**. Added inline create/rename editors with local
+  validation, IME-safe submit, blur/keyboard handling, move destination creation,
+  depth/capacity/self/descendant checks, and source-path context. Create, single move,
+  and batch move use persisted idempotency keys; mutations enforce 60/minute and
+  batch moves 10/minute per user.
 
 ## Risks and verification
 
-- `frontend/yarn verify` passes (build, lint, formatting, 3 suites/12 tests).
-- `yarn test-server` is blocked by Yarn parsing `${DB_URL/.../...}`; the equivalent
-  direct `go test -tags=integration ./...` command passes all backend packages,
-  including the new mutation endpoint tests.
-- Phase 3 still needs inline optimistic editors, remaining move-dialog safeguards/
-  destination creation, and API idempotency/rate limits. Do not start Trash yet.
+- `frontend/yarn verify` passes (build, lint, formatting, 3 suites/22 tests).
+- `yarn test-server` remains blocked by Yarn parsing `${DB_URL/.../...}`. The equivalent
+  direct integration command passes all backend packages, including idempotency and
+  rate-limit endpoint tests.
+- Move dialog still uses a flat searchable selector, not a lazy keyboard-navigable
+  tree; path tooltips, move shortcut, and undo are outstanding. Do not start Trash yet.
 - The read API omits media size metadata; size sorting is disabled and list sizes
   show unavailable.
 - Historical risk remains: migration 000012 creates unused `folders_v2`, and its
@@ -34,7 +36,7 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 
 2. Browse UI **done** → 3. Mutations **in progress** → 4. Trash → 5. Interactions → 6. Polish.
 
-Next action: finish the remaining Phase 3 items above, verify them, then advance to Trash.
+Next action: finish Phase 3 move-dialog navigation/shortcut/undo, verify, then advance to Trash.
 
 ## Agent method
 

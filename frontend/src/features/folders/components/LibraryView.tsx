@@ -28,6 +28,7 @@ import { LibraryItemCard } from "./LibraryItemCard";
 import {
   useCreateLibraryFolder,
   useLibraryContents,
+  useLibraryCapabilities,
   useLibraryFolderPath,
   useLibraryFolderTree,
   useMoveLibraryFolder,
@@ -38,6 +39,7 @@ import {
   filterAndSortLibraryItems,
   getMoveFolderOptions,
   getServerSort,
+  validateFolderName,
   type LibrarySortOption,
   type LibraryViewMode,
 } from "../utils/libraryBrowse";
@@ -51,6 +53,10 @@ interface LibraryPreferences {
   sortOption: LibrarySortOption;
   foldersFirst: boolean;
 }
+
+type FolderEditorState =
+  | { kind: "create"; error: string | null; idempotencyKey: string }
+  | { kind: "rename"; item: LibraryBrowseItem; error: string | null };
 
 const defaultPreferences: LibraryPreferences = {
   viewMode: "grid",
@@ -125,16 +131,19 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const [sidebarWidth, setSidebarWidth] = useState(240);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [createFolderOpened, setCreateFolderOpened] = useState(false);
-  const [renameItem, setRenameItem] = useState<LibraryBrowseItem | null>(null);
+  const [folderEditor, setFolderEditor] = useState<FolderEditorState | null>(null);
   const [moveItem, setMoveItem] = useState<LibraryBrowseItem | null>(null);
   const [mutationName, setMutationName] = useState("");
   const [targetParentId, setTargetParentId] = useState<string | null>(null);
+  const [moveIdempotencyKey, setMoveIdempotencyKey] = useState("");
+  const [destinationFolderName, setDestinationFolderName] = useState("Untitled Folder");
+  const [showDestinationFolderEditor, setShowDestinationFolderEditor] = useState(false);
   const resizeStart = useRef<{ pointerX: number; width: number } | null>(null);
   const restoredInitialFolder = useRef(false);
   const serverSort = getServerSort(preferences.sortOption);
   const pathQuery = useLibraryFolderPath(folderId);
   const moveTreeQuery = useLibraryFolderTree(undefined, 20, moveItem !== null);
+  const capabilitiesQuery = useLibraryCapabilities();
   const contentsQuery = useLibraryContents(
     folderId ?? "root",
     serverSort.sort,
@@ -179,7 +188,11 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       }
       event.preventDefault();
       setMutationName("Untitled Folder");
-      setCreateFolderOpened(true);
+      setFolderEditor({
+        kind: "create",
+        error: null,
+        idempotencyKey: window.crypto.randomUUID(),
+      });
     };
     window.addEventListener("keydown", handleLibraryShortcut);
     return () => window.removeEventListener("keydown", handleLibraryShortcut);
@@ -208,15 +221,18 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     };
   }, [isResizingSidebar]);
 
-  const currentPath = pathQuery.data ?? [];
+  const currentPath = useMemo(() => pathQuery.data ?? [], [pathQuery.data]);
   const moveOptions = useMemo(
     () =>
       getMoveFolderOptions(
         moveTreeQuery.data ?? [],
-        moveItem?.item_type === "folder" ? moveItem.id : "",
+        moveItem?.id ?? "",
         moveItem?.folder_id ?? null,
+        moveItem?.item_type === "folder" ? "folder" : "media",
+        capabilitiesQuery.data?.maxDepth,
+        capabilitiesQuery.data?.maxItemsPerFolder,
       ),
-    [moveItem, moveTreeQuery.data],
+    [capabilitiesQuery.data, moveItem, moveTreeQuery.data],
   );
   const breadcrumbs = currentPath.length
     ? [
@@ -242,6 +258,22 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       ),
     [debouncedSearchValue, loadedItems, preferences.foldersFirst, preferences.sortOption],
   );
+  const pendingFolder = useMemo<LibraryBrowseItem | null>(() => {
+    if (folderEditor?.kind !== "create") return null;
+    const now = new Date().toISOString();
+    return {
+      id: "__creating_folder__",
+      item_type: "folder",
+      name: mutationName,
+      folder_id: currentPath.at(-1)?.id ?? null,
+      version: 0,
+      created_at: now,
+      updated_at: now,
+    };
+  }, [currentPath, folderEditor, mutationName]);
+  const visibleItemsWithPendingFolder = pendingFolder
+    ? [pendingFolder, ...visibleItems]
+    : visibleItems;
   const totalItems = contentsQuery.data?.pages[0]?.meta.totalEstimate ?? 0;
   const isNotFoundState = isNotFound(pathQuery.error) || isNotFound(contentsQuery.error);
 
@@ -281,47 +313,96 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     void contentsQuery.refetch();
   };
 
-  const submitCreateFolder = (event: FormEvent) => {
-    event.preventDefault();
+  const startCreateFolder = () => {
+    setMutationName("Untitled Folder");
+    setFolderEditor({
+      kind: "create",
+      error: null,
+      idempotencyKey: window.crypto.randomUUID(),
+    });
+  };
+
+  const cancelFolderEditor = () => {
+    setFolderEditor(null);
+    setMutationName("");
+  };
+
+  const updateFolderName = (name: string) => {
+    setMutationName(name);
+    setFolderEditor((currentEditor) =>
+      currentEditor ? { ...currentEditor, error: null } : currentEditor,
+    );
+  };
+
+  const submitCreateFolder = () => {
     const name = mutationName.trim();
-    if (!name) return;
+    const validationError = validateFolderName(name, capabilitiesQuery.data?.maxNameLength);
+    if (validationError) {
+      setFolderEditor({
+        kind: "create",
+        error: validationError,
+        idempotencyKey:
+          folderEditor?.kind === "create"
+            ? folderEditor.idempotencyKey
+            : window.crypto.randomUUID(),
+      });
+      return;
+    }
+    if (folderEditor?.kind !== "create") return;
     createFolderMutation.mutate(
-      { parentId: currentPath.at(-1)?.id ?? null, name },
+      {
+        parentId: currentPath.at(-1)?.id ?? null,
+        name,
+        idempotencyKey: folderEditor.idempotencyKey,
+      },
       {
         onSuccess: () => {
-          setCreateFolderOpened(false);
-          setMutationName("");
+          cancelFolderEditor();
           showSuccessToast("Folder created");
         },
-        onError: (error) => showErrorToast(error.message || "Couldn't create folder."),
+        onError: (error) => {
+          setFolderEditor({
+            kind: "create",
+            error: error.message || "Couldn't create folder.",
+            idempotencyKey: folderEditor.idempotencyKey,
+          });
+        },
       },
     );
   };
 
-  const submitRenameFolder = (event: FormEvent) => {
-    event.preventDefault();
-    if (!renameItem) return;
+  const submitRenameFolder = () => {
+    if (folderEditor?.kind !== "rename") return;
+    const { item } = folderEditor;
     const name = mutationName.trim();
-    if (!name || name === renameItem.name) {
-      setRenameItem(null);
+    const validationError = validateFolderName(name, capabilitiesQuery.data?.maxNameLength);
+    if (validationError) {
+      setFolderEditor({ ...folderEditor, error: validationError });
+      return;
+    }
+    if (name === item.name) {
+      cancelFolderEditor();
       return;
     }
     renameFolderMutation.mutate(
-      { folderId: renameItem.id, name, version: renameItem.version },
+      { folderId: item.id, name, version: item.version },
       {
         onSuccess: () => {
-          setRenameItem(null);
+          cancelFolderEditor();
           showSuccessToast("Folder renamed");
         },
         onError: (error) => {
           if (error instanceof ApiError && error.code === "VERSION_CONFLICT") {
-            setRenameItem(null);
+            cancelFolderEditor();
             void pathQuery.refetch();
             void contentsQuery.refetch();
             showErrorToast("Folder changed. Reloaded the latest version.");
             return;
           }
-          showErrorToast(error.message || "Couldn't rename folder.");
+          setFolderEditor({
+            ...folderEditor,
+            error: error.message || "Couldn't rename folder.",
+          });
         },
       },
     );
@@ -331,11 +412,12 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     event.preventDefault();
     if (!moveItem || !targetParentId) return;
     moveLibraryItemMutation.mutate(
-      { item: moveItem, targetParentId },
+      { item: moveItem, targetParentId, idempotencyKey: moveIdempotencyKey },
       {
         onSuccess: (movedItem) => {
           setMoveItem(null);
           setTargetParentId(null);
+          setMoveIdempotencyKey("");
           showSuccessToast(
             movedItem && movedItem.name !== moveItem.name
               ? `Moved and renamed to ${movedItem.name}`
@@ -343,6 +425,36 @@ export function LibraryView({ folderId }: LibraryViewProps) {
           );
         },
         onError: (error) => showErrorToast(error.message || "Couldn't move item."),
+      },
+    );
+  };
+
+  const createDestinationFolder = () => {
+    const rootId = moveTreeQuery.data?.find((node) => node.parentId === null)?.id;
+    const parentId = targetParentId ?? rootId;
+    const validationError = validateFolderName(
+      destinationFolderName,
+      capabilitiesQuery.data?.maxNameLength,
+    );
+    if (!parentId || validationError) {
+      showErrorToast(validationError || "Couldn't determine the destination parent.");
+      return;
+    }
+    createFolderMutation.mutate(
+      {
+        parentId,
+        name: destinationFolderName.trim(),
+        idempotencyKey: window.crypto.randomUUID(),
+      },
+      {
+        onSuccess: (folder) => {
+          setTargetParentId(folder.id);
+          setMoveIdempotencyKey(window.crypto.randomUUID());
+          setDestinationFolderName("Untitled Folder");
+          setShowDestinationFolderEditor(false);
+          void moveTreeQuery.refetch();
+        },
+        onError: (error) => showErrorToast(error.message || "Couldn't create destination folder."),
       },
     );
   };
@@ -443,13 +555,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         </Group>
 
         <Group px="md" py="sm" gap="sm" wrap="wrap" align="center">
-          <Button
-            leftSection={<FiFolderPlus size={16} />}
-            onClick={() => {
-              setMutationName("Untitled Folder");
-              setCreateFolderOpened(true);
-            }}
-          >
+          <Button leftSection={<FiFolderPlus size={16} />} onClick={startCreateFolder}>
             New folder
           </Button>
           <TextInput
@@ -541,7 +647,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                 Retry
               </Button>
             </Stack>
-          ) : visibleItems.length === 0 ? (
+          ) : visibleItems.length === 0 && !pendingFolder ? (
             <Stack align="center" gap="xs" py="xl">
               <Text fw={600}>
                 {debouncedSearchValue ? "No matching items" : "This folder is empty"}
@@ -561,23 +667,45 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                 gap: 16,
               }}
             >
-              {visibleItems.map((item) => (
-                <Box role="listitem" key={item.id}>
-                  <LibraryItemCard
-                    item={item}
-                    viewMode="grid"
-                    onOpen={() => openItem(item)}
-                    onRename={() => {
-                      setMutationName(item.name);
-                      setRenameItem(item);
-                    }}
-                    onMove={() => {
-                      setTargetParentId(null);
-                      setMoveItem(item);
-                    }}
-                  />
-                </Box>
-              ))}
+              {visibleItemsWithPendingFolder.map((item) => {
+                const isPendingFolder = item.id === "__creating_folder__";
+                const isRenamingItem =
+                  folderEditor?.kind === "rename" && folderEditor.item.id === item.id;
+                const isEditingItem = isPendingFolder || isRenamingItem;
+                return (
+                  <Box role="listitem" key={item.id}>
+                    <LibraryItemCard
+                      item={item}
+                      viewMode="grid"
+                      isEditingFolder={isEditingItem}
+                      editValue={mutationName}
+                      maxNameLength={capabilitiesQuery.data?.maxNameLength ?? 255}
+                      editError={isEditingItem ? (folderEditor?.error ?? null) : null}
+                      isEditPending={
+                        isPendingFolder
+                          ? createFolderMutation.isPending
+                          : isRenamingItem && renameFolderMutation.isPending
+                      }
+                      onEditValueChange={updateFolderName}
+                      onEditSubmit={isPendingFolder ? submitCreateFolder : submitRenameFolder}
+                      onEditCancel={cancelFolderEditor}
+                      onOpen={() => {
+                        if (!isPendingFolder) openItem(item);
+                      }}
+                      onRename={() => {
+                        setMutationName(item.name);
+                        setFolderEditor({ kind: "rename", item, error: null });
+                      }}
+                      onMove={() => {
+                        setTargetParentId(null);
+                        setMoveIdempotencyKey(window.crypto.randomUUID());
+                        setShowDestinationFolderEditor(false);
+                        setMoveItem(item);
+                      }}
+                    />
+                  </Box>
+                );
+              })}
             </Box>
           ) : (
             <Stack gap={0}>
@@ -595,22 +723,44 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                   MODIFIED
                 </Text>
               </Group>
-              {visibleItems.map((item) => (
-                <LibraryItemCard
-                  key={item.id}
-                  item={item}
-                  viewMode="list"
-                  onOpen={() => openItem(item)}
-                  onRename={() => {
-                    setMutationName(item.name);
-                    setRenameItem(item);
-                  }}
-                  onMove={() => {
-                    setTargetParentId(null);
-                    setMoveItem(item);
-                  }}
-                />
-              ))}
+              {visibleItemsWithPendingFolder.map((item) => {
+                const isPendingFolder = item.id === "__creating_folder__";
+                const isRenamingItem =
+                  folderEditor?.kind === "rename" && folderEditor.item.id === item.id;
+                const isEditingItem = isPendingFolder || isRenamingItem;
+                return (
+                  <LibraryItemCard
+                    key={item.id}
+                    item={item}
+                    viewMode="list"
+                    isEditingFolder={isEditingItem}
+                    editValue={mutationName}
+                    maxNameLength={capabilitiesQuery.data?.maxNameLength ?? 255}
+                    editError={isEditingItem ? (folderEditor?.error ?? null) : null}
+                    isEditPending={
+                      isPendingFolder
+                        ? createFolderMutation.isPending
+                        : isRenamingItem && renameFolderMutation.isPending
+                    }
+                    onEditValueChange={updateFolderName}
+                    onEditSubmit={isPendingFolder ? submitCreateFolder : submitRenameFolder}
+                    onEditCancel={cancelFolderEditor}
+                    onOpen={() => {
+                      if (!isPendingFolder) openItem(item);
+                    }}
+                    onRename={() => {
+                      setMutationName(item.name);
+                      setFolderEditor({ kind: "rename", item, error: null });
+                    }}
+                    onMove={() => {
+                      setTargetParentId(null);
+                      setMoveIdempotencyKey(window.crypto.randomUUID());
+                      setShowDestinationFolderEditor(false);
+                      setMoveItem(item);
+                    }}
+                  />
+                );
+              })}
             </Stack>
           )}
 
@@ -637,75 +787,70 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       >
         {sidebar}
       </Drawer>
-      <Modal
-        opened={createFolderOpened}
-        onClose={() => setCreateFolderOpened(false)}
-        title="New folder"
-      >
-        <form onSubmit={submitCreateFolder}>
-          <Stack gap="md">
-            <TextInput
-              label="Folder name"
-              value={mutationName}
-              onChange={(event) => setMutationName(event.currentTarget.value)}
-              required
-              data-autofocus
-            />
-            <Group justify="flex-end">
-              <Button variant="default" onClick={() => setCreateFolderOpened(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" loading={createFolderMutation.isPending}>
-                Create
-              </Button>
-            </Group>
-          </Stack>
-        </form>
-      </Modal>
-      <Modal opened={renameItem !== null} onClose={() => setRenameItem(null)} title="Rename folder">
-        <form onSubmit={submitRenameFolder}>
-          <Stack gap="md">
-            <TextInput
-              label="Folder name"
-              value={mutationName}
-              onChange={(event) => setMutationName(event.currentTarget.value)}
-              required
-              data-autofocus
-            />
-            <Group justify="flex-end">
-              <Button variant="default" onClick={() => setRenameItem(null)}>
-                Cancel
-              </Button>
-              <Button type="submit" loading={renameFolderMutation.isPending}>
-                Save
-              </Button>
-            </Group>
-          </Stack>
-        </form>
-      </Modal>
       <Modal opened={moveItem !== null} onClose={() => setMoveItem(null)} title="Move item">
         <form onSubmit={submitMoveItem}>
           <Stack gap="md">
-            {moveTreeQuery.isError ? (
+            <Text size="sm" c="dimmed">
+              From {currentPath.map((folder) => folder.name).join(" / ") || "My Library"}
+            </Text>
+            {moveTreeQuery.isError || capabilitiesQuery.isError ? (
               <Group>
                 <Text size="sm" c="red">
                   Couldn&apos;t load folders.
                 </Text>
-                <Button variant="subtle" onClick={() => void moveTreeQuery.refetch()}>
+                <Button
+                  variant="subtle"
+                  onClick={() => {
+                    void moveTreeQuery.refetch();
+                    void capabilitiesQuery.refetch();
+                  }}
+                >
                   Retry
                 </Button>
               </Group>
             ) : (
               <Select
                 label="Destination folder"
-                placeholder={moveTreeQuery.isLoading ? "Loading folders..." : "Choose a folder"}
+                placeholder={
+                  moveTreeQuery.isLoading || capabilitiesQuery.isLoading
+                    ? "Loading folders..."
+                    : "Choose a folder"
+                }
                 data={moveOptions}
                 value={targetParentId}
-                onChange={setTargetParentId}
+                onChange={(value) => {
+                  setTargetParentId(value);
+                  setMoveIdempotencyKey(window.crypto.randomUUID());
+                }}
                 searchable
                 nothingFoundMessage="No folders available"
-                disabled={moveTreeQuery.isLoading}
+                disabled={moveTreeQuery.isLoading || capabilitiesQuery.isLoading}
               />
+            )}
+            {showDestinationFolderEditor ? (
+              <Group align="end">
+                <TextInput
+                  label="New destination folder"
+                  value={destinationFolderName}
+                  onChange={(event) => setDestinationFolderName(event.currentTarget.value)}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  variant="light"
+                  loading={createFolderMutation.isPending}
+                  onClick={createDestinationFolder}
+                >
+                  Create
+                </Button>
+              </Group>
+            ) : (
+              <Button
+                variant="subtle"
+                leftSection={<FiFolderPlus size={15} />}
+                onClick={() => setShowDestinationFolderEditor(true)}
+              >
+                Create destination folder
+              </Button>
             )}
             <Group justify="flex-end">
               <Button variant="default" onClick={() => setMoveItem(null)}>
@@ -714,7 +859,13 @@ export function LibraryView({ folderId }: LibraryViewProps) {
               <Button
                 type="submit"
                 loading={moveLibraryItemMutation.isPending}
-                disabled={!targetParentId || moveTreeQuery.isError}
+                disabled={
+                  !targetParentId ||
+                  moveTreeQuery.isError ||
+                  capabilitiesQuery.isError ||
+                  moveTreeQuery.isLoading ||
+                  capabilitiesQuery.isLoading
+                }
               >
                 Move
               </Button>

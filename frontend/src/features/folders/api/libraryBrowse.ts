@@ -49,6 +49,18 @@ export interface LibraryFolderMutationResult {
   version: number;
 }
 
+export interface LibraryCapabilities {
+  maxNameLength: number;
+  maxDepth: number;
+  maxItemsPerFolder: number;
+  maxFoldersPerUser: number;
+  maxBatchSize: number;
+  maxSelectionForBatch: number;
+  trashRetentionDays: number;
+  defaultPageSize: number;
+  maxPageSize: number;
+}
+
 interface ApiEnvelope<T> {
   data: T;
   meta: {
@@ -56,7 +68,11 @@ interface ApiEnvelope<T> {
   };
 }
 
-export async function createLibraryFolder(input: { parentId: string | null; name: string }) {
+export async function createLibraryFolder(input: {
+  parentId: string | null;
+  name: string;
+  idempotencyKey?: string;
+}) {
   const response = await apiClient<ApiEnvelope<LibraryFolderMutationResult>>(
     "/api/library/folders",
     {
@@ -83,7 +99,7 @@ export async function renameLibraryFolder(
 
 export async function moveLibraryFolder(
   folderId: string,
-  input: { targetParentId: string; version: number },
+  input: { targetParentId: string; version: number; idempotencyKey: string },
 ) {
   const response = await apiClient<ApiEnvelope<LibraryFolderMutationResult>>(
     `/api/library/folders/${encodeURIComponent(folderId)}/move`,
@@ -97,7 +113,7 @@ export async function moveLibraryFolder(
 
 export function moveLibraryMedia(
   mediaId: string,
-  input: { targetParentId: string; version: number },
+  input: { targetParentId: string; version: number; idempotencyKey: string },
 ) {
   return apiClient<void>("/api/library/move", {
     method: "POST",
@@ -106,8 +122,14 @@ export function moveLibraryMedia(
       item_type: "media",
       target_folder_id: input.targetParentId,
       version: input.version,
+      idempotencyKey: input.idempotencyKey,
     }),
   });
+}
+
+export async function getLibraryCapabilities() {
+  const response = await apiClient<ApiEnvelope<LibraryCapabilities>>("/api/library/capabilities");
+  return response.data;
 }
 
 export async function getFolderTree(rootId?: string, depth = 2) {

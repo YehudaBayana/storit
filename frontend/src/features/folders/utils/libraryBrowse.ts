@@ -12,6 +12,23 @@ export type LibrarySortOption =
 
 export type LibraryViewMode = "grid" | "list";
 
+export function validateFolderName(name: string, maximumLength = 255): string | null {
+  const trimmedName = name.trim();
+  if (!trimmedName || trimmedName === "." || trimmedName === "..") {
+    return "Enter a folder name.";
+  }
+  if (
+    /[\\/]/u.test(trimmedName) ||
+    /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(trimmedName)
+  ) {
+    return "Folder names cannot contain slashes or control characters.";
+  }
+  if ([...trimmedName].length > maximumLength) {
+    return `Folder names must be ${maximumLength} characters or fewer.`;
+  }
+  return null;
+}
+
 export function getServerSort(option: LibrarySortOption) {
   if (option.startsWith("modified")) {
     return {
@@ -80,12 +97,21 @@ export function filterAndSortLibraryItems(
 }
 
 export function getMoveFolderOptions(
-  nodes: { id: string; name: string; parentId: string | null; depth: number }[],
+  nodes: {
+    id: string;
+    name: string;
+    parentId: string | null;
+    depth: number;
+    childCount?: number;
+  }[],
   itemId: string,
   currentParentId: string | null,
+  itemType: "folder" | "media" = "folder",
+  maximumDepth = Number.POSITIVE_INFINITY,
+  maximumItemsPerFolder = Number.POSITIVE_INFINITY,
 ) {
   const descendants = new Set<string>();
-  const pendingParentIds = [itemId];
+  const pendingParentIds = itemType === "folder" ? [itemId] : [];
   const childrenByParentId = new Map<string, string[]>();
   for (const node of nodes) {
     if (!node.parentId) continue;
@@ -103,10 +129,25 @@ export function getMoveFolderOptions(
     }
   }
 
+  const itemNode = nodes.find((node) => node.id === itemId);
+  const deepestDescendantDepth = nodes.reduce(
+    (deepestDepth, node) =>
+      descendants.has(node.id) ? Math.max(deepestDepth, node.depth) : deepestDepth,
+    itemNode?.depth ?? 0,
+  );
+  const relativeSubtreeDepth = deepestDescendantDepth - (itemNode?.depth ?? 0);
+
   return nodes
-    .filter(
-      (node) => node.id !== itemId && !descendants.has(node.id) && node.id !== currentParentId,
-    )
+    .filter((node) => {
+      if (node.id === itemId || descendants.has(node.id) || node.id === currentParentId) {
+        return false;
+      }
+      const depthExceeded =
+        itemType === "folder"
+          ? node.depth + 1 + relativeSubtreeDepth > maximumDepth
+          : node.depth + 1 > maximumDepth;
+      return !depthExceeded && (node.childCount ?? 0) < maximumItemsPerFolder;
+    })
     .map((node) => ({
       value: node.id,
       label: `${"  ".repeat(node.depth)}${node.name}`,

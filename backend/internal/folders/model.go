@@ -55,8 +55,9 @@ type CreateFolderRequest struct {
 }
 
 type CreateLibraryFolderRequest struct {
-	ParentID *uuid.UUID `json:"parentId"`
-	Name     string     `json:"name"`
+	ParentID       *uuid.UUID `json:"parentId"`
+	Name           string     `json:"name"`
+	IdempotencyKey string     `json:"idempotencyKey,omitempty"`
 }
 
 type UpdateFolderRequest struct {
@@ -72,6 +73,7 @@ type RenameLibraryFolderRequest struct {
 type MoveLibraryFolderRequest struct {
 	TargetParentID uuid.UUID `json:"targetParentId"`
 	Version        int       `json:"version"`
+	IdempotencyKey string    `json:"idempotencyKey,omitempty"`
 }
 
 type MoveItemRequest struct {
@@ -79,6 +81,7 @@ type MoveItemRequest struct {
 	ItemType       string     `json:"item_type"` // "folder" or "media"
 	TargetFolderID *uuid.UUID `json:"target_folder_id"`
 	Version        int        `json:"version"`
+	IdempotencyKey string     `json:"idempotencyKey,omitempty"`
 }
 
 type Capabilities struct {

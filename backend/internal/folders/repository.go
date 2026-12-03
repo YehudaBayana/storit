@@ -2,8 +2,10 @@ package folders
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -77,6 +79,34 @@ func NormalizeName(name string) string {
 	trimmed := strings.TrimSpace(name)
 	normalized := norm.NFKC.String(trimmed)
 	return norm.NFKC.String(cases.Fold().String(normalized))
+}
+
+func moveRequestHash(itemType string, itemID, targetFolderID uuid.UUID, version int) string {
+	request := fmt.Sprintf("%s:%s:%s:%d", itemType, itemID, targetFolderID, version)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(request)))
+}
+
+func batchMoveRequestHash(items []BatchItem, targetFolderID uuid.UUID) string {
+	sortedItems := append([]BatchItem(nil), items...)
+	sort.Slice(sortedItems, func(leftIndex, rightIndex int) bool {
+		if sortedItems[leftIndex].Type == sortedItems[rightIndex].Type {
+			return sortedItems[leftIndex].ID.String() < sortedItems[rightIndex].ID.String()
+		}
+		return sortedItems[leftIndex].Type < sortedItems[rightIndex].Type
+	})
+	requestParts := []string{targetFolderID.String()}
+	for _, item := range sortedItems {
+		requestParts = append(requestParts,
+			fmt.Sprintf("%s:%s:%d", item.Type, item.ID, item.Version))
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(requestParts, "|"))))
+}
+
+func idempotencyValue(idempotencyKey, value string) *string {
+	if idempotencyKey == "" {
+		return nil
+	}
+	return &value
 }
 
 func (r *Repository) nextAvailableName(ctx context.Context, transaction pgx.Tx, ownerID, parentID uuid.UUID, name string) (string, error) {
@@ -197,11 +227,29 @@ func (r *Repository) GetOrCreateRoot(ctx context.Context, ownerID uuid.UUID) (Fo
 	return f, nil
 }
 
-func (r *Repository) Create(ctx context.Context, ownerID uuid.UUID, parentID *uuid.UUID, name string) (Folder, error) {
+func (r *Repository) Create(
+	ctx context.Context,
+	ownerID uuid.UUID,
+	parentID *uuid.UUID,
+	name string,
+	idempotencyKeys ...string,
+) (Folder, error) {
 	if err := validateFolderName(name, r.limits.MaxNameLength); err != nil {
 		return Folder{}, err
 	}
 	name = strings.TrimSpace(name)
+	idempotencyKey := ""
+	if len(idempotencyKeys) > 0 {
+		idempotencyKey = idempotencyKeys[0]
+	}
+	if len(idempotencyKey) > config.MaxFolderIdempotencyKeyLength {
+		return Folder{}, ErrInvalidInput
+	}
+	parentKey := ""
+	if parentID != nil {
+		parentKey = parentID.String()
+	}
+	idempotencyHash := fmt.Sprintf("%x", sha256.Sum256([]byte(parentKey+":"+name)))
 	transaction, err := r.db.Begin(ctx)
 	if err != nil {
 		return Folder{}, fmt.Errorf("begin folder creation: %w", err)
@@ -218,6 +266,22 @@ func (r *Repository) Create(ctx context.Context, ownerID uuid.UUID, parentID *uu
 	}
 	if err != nil {
 		return Folder{}, fmt.Errorf("lock parent folder: %w", err)
+	}
+
+	if idempotencyKey != "" {
+		folder, lookupErr := getFolderByIdempotencyKey(ctx, transaction, ownerID, idempotencyKey)
+		if lookupErr == nil {
+			if folder.idempotencyHash != idempotencyHash {
+				return Folder{}, ErrConflict
+			}
+			if err := transaction.Commit(ctx); err != nil {
+				return Folder{}, fmt.Errorf("commit idempotent folder creation: %w", err)
+			}
+			return folder.Folder, nil
+		}
+		if !errors.Is(lookupErr, pgx.ErrNoRows) {
+			return Folder{}, fmt.Errorf("lookup folder idempotency key: %w", lookupErr)
+		}
 	}
 
 	if parentDepth >= r.limits.MaxDepth {
@@ -275,12 +339,36 @@ func (r *Repository) Create(ctx context.Context, ownerID uuid.UUID, parentID *uu
 
 	id := uuid.New()
 	var f Folder
-	err = transaction.QueryRow(ctx, `
+	if idempotencyKey == "" {
+		err = transaction.QueryRow(ctx, `
 		INSERT INTO folders (id, owner_id, parent_id, name, name_normalized, is_root, depth, version)
 		VALUES ($1, $2, $3, $4, $5, false, $6, 1)
 		RETURNING `+folderColumns, id, ownerID, parentID, name, nameNormalized, parentDepth+1).Scan(
-		&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.NameNormalized, &f.IsRoot, &f.Depth, &f.Version, &f.TrashedAt, &f.DeletedBatchID, &f.OriginalParentID, &f.OriginalName, &f.CreatedAt, &f.UpdatedAt,
-	)
+			&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.NameNormalized, &f.IsRoot, &f.Depth, &f.Version, &f.TrashedAt, &f.DeletedBatchID, &f.OriginalParentID, &f.OriginalName, &f.CreatedAt, &f.UpdatedAt,
+		)
+	} else {
+		err = transaction.QueryRow(ctx, `
+			INSERT INTO folders (
+				id, owner_id, parent_id, name, name_normalized, is_root, depth, version,
+				idempotency_key, idempotency_hash
+			)
+			VALUES ($1, $2, $3, $4, $5, false, $6, 1, $7, $8)
+			ON CONFLICT (owner_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+			RETURNING `+folderColumns, id, ownerID, parentID, name, nameNormalized, parentDepth+1, idempotencyKey, idempotencyHash).Scan(
+			&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.NameNormalized, &f.IsRoot, &f.Depth, &f.Version, &f.TrashedAt, &f.DeletedBatchID, &f.OriginalParentID, &f.OriginalName, &f.CreatedAt, &f.UpdatedAt,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			existingFolder, lookupErr := getFolderByIdempotencyKey(ctx, transaction, ownerID, idempotencyKey)
+			if lookupErr != nil {
+				return Folder{}, fmt.Errorf("get concurrent idempotent folder creation: %w", lookupErr)
+			}
+			if existingFolder.idempotencyHash != idempotencyHash {
+				return Folder{}, ErrConflict
+			}
+			f = existingFolder.Folder
+			err = nil
+		}
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "violates unique constraint") {
 			return Folder{}, ErrNameConflict
@@ -291,6 +379,33 @@ func (r *Repository) Create(ctx context.Context, ownerID uuid.UUID, parentID *uu
 		return Folder{}, fmt.Errorf("commit folder creation: %w", err)
 	}
 	return f, nil
+}
+
+type folderIdempotencyRecord struct {
+	Folder          Folder
+	idempotencyHash string
+}
+
+func getFolderByIdempotencyKey(
+	ctx context.Context,
+	transaction pgx.Tx,
+	ownerID uuid.UUID,
+	idempotencyKey string,
+) (folderIdempotencyRecord, error) {
+	var record folderIdempotencyRecord
+	err := transaction.QueryRow(ctx, `
+		SELECT `+folderColumns+`, idempotency_hash
+		FROM folders
+		WHERE owner_id = $1 AND idempotency_key = $2`,
+		ownerID, idempotencyKey).Scan(
+		&record.Folder.ID, &record.Folder.OwnerID, &record.Folder.ParentID,
+		&record.Folder.Name, &record.Folder.NameNormalized, &record.Folder.IsRoot,
+		&record.Folder.Depth, &record.Folder.Version, &record.Folder.TrashedAt,
+		&record.Folder.DeletedBatchID, &record.Folder.OriginalParentID,
+		&record.Folder.OriginalName, &record.Folder.CreatedAt, &record.Folder.UpdatedAt,
+		&record.idempotencyHash,
+	)
+	return record, err
 }
 
 func (r *Repository) GetByID(ctx context.Context, ownerID, folderID uuid.UUID) (Folder, error) {
@@ -308,6 +423,37 @@ func (r *Repository) GetByID(ctx context.Context, ownerID, folderID uuid.UUID) (
 		return Folder{}, fmt.Errorf("get folder by id: %w", err)
 	}
 	return f, nil
+}
+
+func (r *Repository) ConsumeMutationRateLimit(
+	ctx context.Context,
+	ownerID uuid.UUID,
+	scope string,
+	maximumRequests int,
+) (bool, time.Time, error) {
+	now := time.Now().UTC()
+	windowStart := now.Truncate(config.FolderMutationRateWindow)
+	var requestCount int
+	err := r.db.QueryRow(ctx, `
+		INSERT INTO folder_mutation_rate_limits (owner_id, scope, window_start, request_count)
+		VALUES ($1, $2, $3, 1)
+		ON CONFLICT (owner_id, scope, window_start) DO UPDATE
+		SET request_count = folder_mutation_rate_limits.request_count + 1
+		WHERE folder_mutation_rate_limits.request_count < $4
+		RETURNING request_count`,
+		ownerID, scope, windowStart, maximumRequests).Scan(&requestCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, windowStart.Add(config.FolderMutationRateWindow), nil
+	}
+	if err != nil {
+		return false, time.Time{}, fmt.Errorf("consume folder mutation rate limit: %w", err)
+	}
+	if _, err := r.db.Exec(ctx, `
+		DELETE FROM folder_mutation_rate_limits
+		WHERE window_start < $1`, now.Add(-2*config.FolderMutationRateWindow)); err != nil {
+		return false, time.Time{}, fmt.Errorf("prune folder mutation rate limits: %w", err)
+	}
+	return true, windowStart.Add(config.FolderMutationRateWindow), nil
 }
 
 func (r *Repository) ListContents(ctx context.Context, ownerID uuid.UUID, folderID uuid.UUID) ([]LibraryItem, error) {
@@ -409,10 +555,15 @@ func (r *Repository) ListTree(ctx context.Context, ownerID, rootID uuid.UUID, de
 		)
 		SELECT tree.id, tree.name, tree.parent_id, tree.depth,
 		       (SELECT COUNT(*) FROM folders child
-		        WHERE child.parent_id = tree.id AND child.owner_id = $2 AND child.trashed_at IS NULL),
+		        WHERE child.parent_id = tree.id AND child.owner_id = $2 AND child.trashed_at IS NULL)
+		       + (SELECT COUNT(*) FROM video child
+		          WHERE child.folder_id = tree.id AND child.owner_id = $2 AND child.trashed_at IS NULL),
 		       EXISTS (
 		        SELECT 1 FROM folders child
 		        WHERE child.parent_id = tree.id AND child.owner_id = $2 AND child.trashed_at IS NULL
+		        UNION ALL
+		        SELECT 1 FROM video child
+		        WHERE child.folder_id = tree.id AND child.owner_id = $2 AND child.trashed_at IS NULL
 		       )
 		FROM tree
 		ORDER BY tree.depth, LOWER(tree.name), tree.id`,
@@ -570,10 +721,26 @@ func (r *Repository) UpdateFolder(ctx context.Context, ownerID, folderID uuid.UU
 	return f, nil
 }
 
-func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uuid.UUID, itemType string, targetFolderID *uuid.UUID, version int) error {
+func (r *Repository) MoveItem(
+	ctx context.Context,
+	ownerID uuid.UUID,
+	itemID uuid.UUID,
+	itemType string,
+	targetFolderID *uuid.UUID,
+	version int,
+	idempotencyKeys ...string,
+) error {
 	if targetFolderID == nil || (itemType != "folder" && itemType != "media") {
 		return ErrInvalidInput
 	}
+	idempotencyKey := ""
+	if len(idempotencyKeys) > 0 {
+		idempotencyKey = idempotencyKeys[0]
+	}
+	if len(idempotencyKey) > config.MaxFolderIdempotencyKeyLength {
+		return ErrInvalidInput
+	}
+	idempotencyHash := moveRequestHash(itemType, itemID, *targetFolderID, version)
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -602,11 +769,16 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 		var itemIsRoot bool
 		var itemParentID *uuid.UUID
 		var currentVersion int
+		var currentIdempotencyKey *string
+		var currentIdempotencyHash *string
 		if err := tx.QueryRow(ctx, `
-			SELECT depth, name, is_root, parent_id, version FROM folders
+			SELECT depth, name, is_root, parent_id, version, move_idempotency_key, move_idempotency_hash FROM folders
 			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
 			FOR UPDATE`,
-			itemID, ownerID).Scan(&itemDepth, &itemName, &itemIsRoot, &itemParentID, &currentVersion); errors.Is(err, pgx.ErrNoRows) {
+			itemID, ownerID).Scan(
+			&itemDepth, &itemName, &itemIsRoot, &itemParentID, &currentVersion,
+			&currentIdempotencyKey, &currentIdempotencyHash,
+		); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
 			return err
@@ -614,10 +786,23 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 		if itemIsRoot {
 			return ErrInvalidInput
 		}
+		if idempotencyKey != "" && currentIdempotencyKey != nil && *currentIdempotencyKey == idempotencyKey {
+			if currentIdempotencyHash == nil || *currentIdempotencyHash != idempotencyHash {
+				return ErrConflict
+			}
+			return tx.Commit(ctx)
+		}
 		if version != 0 && currentVersion != version {
 			return ErrConflict
 		}
 		if itemParentID != nil && *itemParentID == *targetFolderID {
+			if _, err := tx.Exec(ctx, `
+				UPDATE folders SET move_idempotency_key = $3, move_idempotency_hash = $4
+				WHERE id = $1 AND owner_id = $2`, itemID, ownerID,
+				idempotencyValue(idempotencyKey, idempotencyKey),
+				idempotencyValue(idempotencyKey, idempotencyHash)); err != nil {
+				return fmt.Errorf("record folder move idempotency: %w", err)
+			}
 			return tx.Commit(ctx)
 		}
 		// Check ancestry loop
@@ -678,9 +863,13 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 
 		_, err = tx.Exec(ctx, `
 			UPDATE folders
-			SET parent_id = $3, depth = $4, name = $5, name_normalized = $6, version = version + 1, updated_at = now()
+			SET parent_id = $3, depth = $4, name = $5, name_normalized = $6,
+			    version = version + 1, updated_at = now(),
+			    move_idempotency_key = $7, move_idempotency_hash = $8
 			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-			itemID, ownerID, targetFolderID, targetDepth+1, finalName, finalNameNormalized)
+			itemID, ownerID, targetFolderID, targetDepth+1, finalName, finalNameNormalized,
+			idempotencyValue(idempotencyKey, idempotencyKey),
+			idempotencyValue(idempotencyKey, idempotencyHash))
 		if err != nil {
 			if strings.Contains(err.Error(), "violates unique constraint") {
 				return ErrConflict
@@ -709,20 +898,37 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 	} else {
 		var currentFolderID *uuid.UUID
 		var currentVersion int
+		var currentIdempotencyKey *string
+		var currentIdempotencyHash *string
 		err = tx.QueryRow(ctx, `
-			SELECT folder_id, version FROM video
+			SELECT folder_id, version, move_idempotency_key, move_idempotency_hash FROM video
 			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL
-			FOR UPDATE`, itemID, ownerID).Scan(&currentFolderID, &currentVersion)
+			FOR UPDATE`, itemID, ownerID).Scan(
+			&currentFolderID, &currentVersion, &currentIdempotencyKey, &currentIdempotencyHash,
+		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
+		if idempotencyKey != "" && currentIdempotencyKey != nil && *currentIdempotencyKey == idempotencyKey {
+			if currentIdempotencyHash == nil || *currentIdempotencyHash != idempotencyHash {
+				return ErrConflict
+			}
+			return tx.Commit(ctx)
+		}
 		if version != 0 && currentVersion != version {
 			return ErrConflict
 		}
 		if currentFolderID != nil && *currentFolderID == *targetFolderID {
+			if _, err := tx.Exec(ctx, `
+				UPDATE video SET move_idempotency_key = $3, move_idempotency_hash = $4
+				WHERE id = $1 AND owner_id = $2`, itemID, ownerID,
+				idempotencyValue(idempotencyKey, idempotencyKey),
+				idempotencyValue(idempotencyKey, idempotencyHash)); err != nil {
+				return fmt.Errorf("record media move idempotency: %w", err)
+			}
 			return tx.Commit(ctx)
 		}
 		var targetItemCount int
@@ -739,8 +945,12 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 
 		_, err = tx.Exec(ctx, `
 			UPDATE video
-			SET folder_id = $3, version = version + 1, updated_at = now()
-			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`, itemID, ownerID, targetFolderID)
+			SET folder_id = $3, version = version + 1, updated_at = now(),
+			    move_idempotency_key = $4, move_idempotency_hash = $5
+			WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
+			itemID, ownerID, targetFolderID,
+			idempotencyValue(idempotencyKey, idempotencyKey),
+			idempotencyValue(idempotencyKey, idempotencyHash))
 		if err != nil {
 			return err
 		}
@@ -749,12 +959,17 @@ func (r *Repository) MoveItem(ctx context.Context, ownerID uuid.UUID, itemID uui
 	return tx.Commit(ctx)
 }
 
-func (r *Repository) MoveFolder(ctx context.Context, ownerID, folderID, targetParentID uuid.UUID, version int) (Folder, error) {
+func (r *Repository) MoveFolder(
+	ctx context.Context,
+	ownerID, folderID, targetParentID uuid.UUID,
+	version int,
+	idempotencyKeys ...string,
+) (Folder, error) {
 	if version < 1 {
 		return Folder{}, ErrInvalidInput
 	}
 	targetID := targetParentID
-	if err := r.MoveItem(ctx, ownerID, folderID, "folder", &targetID, version); err != nil {
+	if err := r.MoveItem(ctx, ownerID, folderID, "folder", &targetID, version, idempotencyKeys...); err != nil {
 		return Folder{}, fmt.Errorf("move folder: %w", err)
 	}
 	folder, err := r.GetByID(ctx, ownerID, folderID)
@@ -994,10 +1209,24 @@ func (r *Repository) RestoreBatch(ctx context.Context, ownerID, batchID uuid.UUI
 	return tx.Commit(ctx)
 }
 
-func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []BatchItem, targetFolderID *uuid.UUID) error {
+func (r *Repository) BatchMove(
+	ctx context.Context,
+	ownerID uuid.UUID,
+	items []BatchItem,
+	targetFolderID *uuid.UUID,
+	idempotencyKeys ...string,
+) error {
 	if targetFolderID == nil || len(items) == 0 || len(items) > r.limits.MaxBatchSize {
 		return ErrInvalidInput
 	}
+	idempotencyKey := ""
+	if len(idempotencyKeys) > 0 {
+		idempotencyKey = idempotencyKeys[0]
+	}
+	if len(idempotencyKey) > config.MaxFolderIdempotencyKeyLength {
+		return ErrInvalidInput
+	}
+	idempotencyHash := batchMoveRequestHash(items, *targetFolderID)
 	seenItems := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		if item.ID == uuid.Nil || (item.Type != "folder" && item.Type != "media") || item.Version < 0 {
@@ -1029,16 +1258,22 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 	}
 
 	alreadyAtTarget := make(map[string]bool, len(items))
+	matchedIdempotencyItems := 0
 	for _, item := range items {
 		if item.Type == "folder" {
 			var itemDepth int
 			var itemVersion int
 			var itemParentID *uuid.UUID
 			var itemIsRoot bool
+			var currentIdempotencyKey *string
+			var currentIdempotencyHash *string
 			err := tx.QueryRow(ctx, `
-				SELECT depth, version, parent_id, is_root FROM folders
+				SELECT depth, version, parent_id, is_root, move_idempotency_key, move_idempotency_hash FROM folders
 				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-				item.ID, ownerID).Scan(&itemDepth, &itemVersion, &itemParentID, &itemIsRoot)
+				item.ID, ownerID).Scan(
+				&itemDepth, &itemVersion, &itemParentID, &itemIsRoot,
+				&currentIdempotencyKey, &currentIdempotencyHash,
+			)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
@@ -1048,11 +1283,18 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 			if itemIsRoot || item.ID == *targetFolderID {
 				return ErrInvalidInput
 			}
-			if item.Version != 0 && item.Version != itemVersion {
+			isIdempotencyReplay := idempotencyKey != "" &&
+				currentIdempotencyKey != nil && *currentIdempotencyKey == idempotencyKey
+			if isIdempotencyReplay {
+				matchedIdempotencyItems++
+				if currentIdempotencyHash == nil || *currentIdempotencyHash != idempotencyHash {
+					return ErrConflict
+				}
+			} else if item.Version != 0 && item.Version != itemVersion {
 				return ErrConflict
 			}
 			alreadyAtTarget[item.Type+":"+item.ID.String()] =
-				itemParentID != nil && *itemParentID == *targetFolderID
+				isIdempotencyReplay || itemParentID != nil && *itemParentID == *targetFolderID
 			var deepestDescendantDepth int
 			if err := tx.QueryRow(ctx, `
 				WITH RECURSIVE subtree AS (
@@ -1072,22 +1314,36 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 		} else {
 			var itemParentID *uuid.UUID
 			var itemVersion int
+			var currentIdempotencyKey *string
+			var currentIdempotencyHash *string
 			err := tx.QueryRow(ctx, `
-				SELECT folder_id, version FROM video
+				SELECT folder_id, version, move_idempotency_key, move_idempotency_hash FROM video
 				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-				item.ID, ownerID).Scan(&itemParentID, &itemVersion)
+				item.ID, ownerID).Scan(
+				&itemParentID, &itemVersion, &currentIdempotencyKey, &currentIdempotencyHash,
+			)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
 			if err != nil {
 				return err
 			}
-			if item.Version != 0 && item.Version != itemVersion {
+			isIdempotencyReplay := idempotencyKey != "" &&
+				currentIdempotencyKey != nil && *currentIdempotencyKey == idempotencyKey
+			if isIdempotencyReplay {
+				matchedIdempotencyItems++
+				if currentIdempotencyHash == nil || *currentIdempotencyHash != idempotencyHash {
+					return ErrConflict
+				}
+			} else if item.Version != 0 && item.Version != itemVersion {
 				return ErrConflict
 			}
 			alreadyAtTarget[item.Type+":"+item.ID.String()] =
-				itemParentID != nil && *itemParentID == *targetFolderID
+				isIdempotencyReplay || itemParentID != nil && *itemParentID == *targetFolderID
 		}
+	}
+	if matchedIdempotencyItems > 0 && matchedIdempotencyItems != len(items) {
+		return ErrConflict
 	}
 
 	var targetItemCount int
@@ -1109,6 +1365,23 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 
 	for _, item := range items {
 		if alreadyAtTarget[item.Type+":"+item.ID.String()] {
+			if matchedIdempotencyItems == 0 {
+				if item.Type == "folder" {
+					if _, err := tx.Exec(ctx, `
+						UPDATE folders SET move_idempotency_key = $3, move_idempotency_hash = $4
+						WHERE id = $1 AND owner_id = $2`,
+						item.ID, ownerID, idempotencyValue(idempotencyKey, idempotencyKey),
+						idempotencyValue(idempotencyKey, idempotencyHash)); err != nil {
+						return err
+					}
+				} else if _, err := tx.Exec(ctx, `
+					UPDATE video SET move_idempotency_key = $3, move_idempotency_hash = $4
+					WHERE id = $1 AND owner_id = $2`,
+					item.ID, ownerID, idempotencyValue(idempotencyKey, idempotencyKey),
+					idempotencyValue(idempotencyKey, idempotencyHash)); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if item.Type == "folder" {
@@ -1144,10 +1417,12 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 			if _, err := tx.Exec(ctx, `
 				UPDATE folders
 				SET parent_id = $3, depth = $4, name = $5,
-				    name_normalized = $6, version = version + 1, updated_at = now()
+				    name_normalized = $6, version = version + 1, updated_at = now(),
+				    move_idempotency_key = $7, move_idempotency_hash = $8
 				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
 				item.ID, ownerID, targetFolderID, targetDepth+1,
-				finalName, NormalizeName(finalName)); err != nil {
+				finalName, NormalizeName(finalName), idempotencyValue(idempotencyKey, idempotencyKey),
+				idempotencyValue(idempotencyKey, idempotencyHash)); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `
@@ -1170,9 +1445,12 @@ func (r *Repository) BatchMove(ctx context.Context, ownerID uuid.UUID, items []B
 		} else {
 			if _, err := tx.Exec(ctx, `
 				UPDATE video
-				SET folder_id = $3, version = version + 1, updated_at = now()
+				SET folder_id = $3, version = version + 1, updated_at = now(),
+				    move_idempotency_key = $4, move_idempotency_hash = $5
 				WHERE id = $1 AND owner_id = $2 AND trashed_at IS NULL`,
-				item.ID, ownerID, targetFolderID); err != nil {
+				item.ID, ownerID, targetFolderID,
+				idempotencyValue(idempotencyKey, idempotencyKey),
+				idempotencyValue(idempotencyKey, idempotencyHash)); err != nil {
 				return err
 			}
 		}

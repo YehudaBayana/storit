@@ -197,7 +197,7 @@ func TestLibraryFolderMutationEndpointsEnforceVersionsAndMoveRules(t *testing.T)
 	otherOwnerCookie := &http.Cookie{Name: auth.SessionCookieName, Value: otherOwner.Token}
 
 	createResponse := testutils.Request(t, mux, http.MethodPost, "/api/library/folders",
-		bytes.NewBufferString(`{"parentId":"`+root.ID.String()+`","name":"Created"}`), nil, ownerCookie)
+		bytes.NewBufferString(`{"parentId":"`+root.ID.String()+`","name":"Created","idempotencyKey":"create-key"}`), nil, ownerCookie)
 	if createResponse.Code != http.StatusCreated {
 		t.Fatalf("create response status = %d, body = %s", createResponse.Code, createResponse.Body)
 	}
@@ -208,6 +208,25 @@ func TestLibraryFolderMutationEndpointsEnforceVersionsAndMoveRules(t *testing.T)
 	if createResult.Data.Name != "Created" || createResult.Data.ParentID == nil ||
 		*createResult.Data.ParentID != root.ID || createResult.Meta.RequestID == "" {
 		t.Fatalf("create response = %#v", createResult)
+	}
+	replayedCreateResponse := testutils.Request(t, mux, http.MethodPost, "/api/library/folders",
+		bytes.NewBufferString(`{"parentId":"`+root.ID.String()+`","name":"Created","idempotencyKey":"create-key"}`), nil, ownerCookie)
+	var replayedCreateResult folders.APIResponse[folders.Folder]
+	if replayedCreateResponse.Code != http.StatusCreated {
+		t.Fatalf("replayed create status = %d, body = %s", replayedCreateResponse.Code, replayedCreateResponse.Body)
+	}
+	if err := json.Unmarshal(replayedCreateResponse.Body.Bytes(), &replayedCreateResult); err != nil {
+		t.Fatalf("decode replayed create response: %v", err)
+	}
+	if replayedCreateResult.Data.ID != createResult.Data.ID {
+		t.Fatalf("replayed create id = %s, want original id %s",
+			replayedCreateResult.Data.ID, createResult.Data.ID)
+	}
+	conflictingCreateResponse := testutils.Request(t, mux, http.MethodPost, "/api/library/folders",
+		bytes.NewBufferString(`{"parentId":"`+root.ID.String()+`","name":"Different","idempotencyKey":"create-key"}`), nil, ownerCookie)
+	if conflictingCreateResponse.Code != http.StatusConflict {
+		t.Fatalf("reused create key with different input status = %d, want %d",
+			conflictingCreateResponse.Code, http.StatusConflict)
 	}
 
 	renameResponse := testutils.Request(t, mux, http.MethodPatch,
@@ -238,7 +257,7 @@ func TestLibraryFolderMutationEndpointsEnforceVersionsAndMoveRules(t *testing.T)
 
 	moveResponse := testutils.Request(t, mux, http.MethodPost,
 		"/api/library/folders/"+movedFolder.ID.String()+"/move",
-		bytes.NewBufferString(`{"targetParentId":"`+targetParent.ID.String()+`","version":1}`), nil, ownerCookie)
+		bytes.NewBufferString(`{"targetParentId":"`+targetParent.ID.String()+`","version":1,"idempotencyKey":"move-key"}`), nil, ownerCookie)
 	if moveResponse.Code != http.StatusOK {
 		t.Fatalf("move response status = %d, body = %s", moveResponse.Code, moveResponse.Body)
 	}
@@ -249,6 +268,26 @@ func TestLibraryFolderMutationEndpointsEnforceVersionsAndMoveRules(t *testing.T)
 	if moveResult.Data.Name != "Shared (2)" || moveResult.Data.ParentID == nil ||
 		*moveResult.Data.ParentID != targetParent.ID {
 		t.Fatalf("move response = %#v", moveResult)
+	}
+	replayedMoveResponse := testutils.Request(t, mux, http.MethodPost,
+		"/api/library/folders/"+movedFolder.ID.String()+"/move",
+		bytes.NewBufferString(`{"targetParentId":"`+targetParent.ID.String()+`","version":1,"idempotencyKey":"move-key"}`), nil, ownerCookie)
+	var replayedMoveResult folders.APIResponse[folders.Folder]
+	if replayedMoveResponse.Code != http.StatusOK {
+		t.Fatalf("replayed move status = %d, body = %s", replayedMoveResponse.Code, replayedMoveResponse.Body)
+	}
+	if err := json.Unmarshal(replayedMoveResponse.Body.Bytes(), &replayedMoveResult); err != nil {
+		t.Fatalf("decode replayed move response: %v", err)
+	}
+	if replayedMoveResult.Data.ID != moveResult.Data.ID || replayedMoveResult.Data.Version != moveResult.Data.Version {
+		t.Fatalf("replayed move response = %#v, want original result %#v", replayedMoveResult.Data, moveResult.Data)
+	}
+	reusedMoveKeyResponse := testutils.Request(t, mux, http.MethodPost,
+		"/api/library/folders/"+movedFolder.ID.String()+"/move",
+		bytes.NewBufferString(`{"targetParentId":"`+sourceParent.ID.String()+`","version":1,"idempotencyKey":"move-key"}`), nil, ownerCookie)
+	if reusedMoveKeyResponse.Code != http.StatusConflict {
+		t.Fatalf("reused move key with different input status = %d, want %d",
+			reusedMoveKeyResponse.Code, http.StatusConflict)
 	}
 
 	sameParentResponse := testutils.Request(t, mux, http.MethodPost,
@@ -281,7 +320,7 @@ func TestLibraryFolderMutationEndpointsEnforceVersionsAndMoveRules(t *testing.T)
 		t.Fatalf("create batch target name conflict: %v", err)
 	}
 	batchMoveResponse := testutils.Request(t, mux, http.MethodPost, "/api/library/items/batch-move",
-		bytes.NewBufferString(`{"items":[{"type":"folder","id":"`+batchFolder.ID.String()+`","version":1}],"targetParentId":"`+targetParent.ID.String()+`"}`),
+		bytes.NewBufferString(`{"items":[{"type":"folder","id":"`+batchFolder.ID.String()+`","version":1}],"targetParentId":"`+targetParent.ID.String()+`","idempotencyKey":"batch-key"}`),
 		nil, ownerCookie)
 	if batchMoveResponse.Code != http.StatusOK {
 		t.Fatalf("batch move response status = %d, body = %s", batchMoveResponse.Code, batchMoveResponse.Body)
@@ -293,6 +332,58 @@ func TestLibraryFolderMutationEndpointsEnforceVersionsAndMoveRules(t *testing.T)
 	if len(batchMoveResult.Data) != 1 || batchMoveResult.Data[0].Name != "BatchName (2)" ||
 		batchMoveResult.Data[0].FolderID == nil || *batchMoveResult.Data[0].FolderID != targetParent.ID {
 		t.Fatalf("batch move response = %#v", batchMoveResult)
+	}
+	replayedBatchMoveResponse := testutils.Request(t, mux, http.MethodPost, "/api/library/items/batch-move",
+		bytes.NewBufferString(`{"items":[{"type":"folder","id":"`+batchFolder.ID.String()+`","version":1}],"targetParentId":"`+targetParent.ID.String()+`","idempotencyKey":"batch-key"}`),
+		nil, ownerCookie)
+	if replayedBatchMoveResponse.Code != http.StatusOK {
+		t.Fatalf("replayed batch move status = %d, body = %s",
+			replayedBatchMoveResponse.Code, replayedBatchMoveResponse.Body)
+	}
+}
+
+func TestLibraryMutationEndpointsApplyPerUserRateLimits(t *testing.T) {
+	pool := testutils.OpenTestDB(t)
+	owner := testutils.SeedAuthUser(t, pool)
+	registerFolderCleanup(t, pool, owner.ID)
+	batchMoveOwner := testutils.SeedAuthUser(t, pool)
+	registerFolderCleanup(t, pool, batchMoveOwner.ID)
+	repository := folders.NewRepository(pool, config.DefaultFolderLimits())
+	handler := folders.NewHandler(repository)
+	sessionStore := auth.NewSessionStore(pool)
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/library/folders", sessionStore.Auth(http.HandlerFunc(handler.HandleLibraryCreate)))
+	mux.Handle("POST /api/library/items/batch-move", sessionStore.Auth(http.HandlerFunc(handler.HandleBatchMove)))
+	ownerCookie := &http.Cookie{Name: auth.SessionCookieName, Value: owner.Token}
+
+	for requestNumber := 0; requestNumber < config.FolderMutationRequestsPerMinute; requestNumber++ {
+		response := testutils.Request(t, mux, http.MethodPost, "/api/library/folders",
+			bytes.NewBufferString("{"), nil, ownerCookie)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("mutation request %d status = %d, want %d", requestNumber+1, response.Code, http.StatusBadRequest)
+		}
+	}
+	rateLimitedResponse := testutils.Request(t, mux, http.MethodPost, "/api/library/folders",
+		bytes.NewBufferString("{"), nil, ownerCookie)
+	if rateLimitedResponse.Code != http.StatusTooManyRequests || rateLimitedResponse.Header().Get("Retry-After") == "" {
+		t.Fatalf("rate-limited mutation response = %d, retry-after=%q", rateLimitedResponse.Code, rateLimitedResponse.Header().Get("Retry-After"))
+	}
+
+	batchMoveCookie := &http.Cookie{Name: auth.SessionCookieName, Value: batchMoveOwner.Token}
+	for requestNumber := 0; requestNumber < config.FolderBatchMovesPerMinute; requestNumber++ {
+		response := testutils.Request(t, mux, http.MethodPost, "/api/library/items/batch-move",
+			bytes.NewBufferString("{"), nil, batchMoveCookie)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("batch move request %d status = %d, want %d",
+				requestNumber+1, response.Code, http.StatusBadRequest)
+		}
+	}
+	rateLimitedBatchResponse := testutils.Request(t, mux, http.MethodPost, "/api/library/items/batch-move",
+		bytes.NewBufferString("{"), nil, batchMoveCookie)
+	if rateLimitedBatchResponse.Code != http.StatusTooManyRequests ||
+		rateLimitedBatchResponse.Header().Get("Retry-After") == "" {
+		t.Fatalf("rate-limited batch response = %d, retry-after=%q",
+			rateLimitedBatchResponse.Code, rateLimitedBatchResponse.Header().Get("Retry-After"))
 	}
 }
 

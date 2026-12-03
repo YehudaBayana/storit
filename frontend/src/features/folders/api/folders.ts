@@ -185,12 +185,13 @@ export function batchTrashItems(
 export function batchMoveItems(
   items: { type: "folder" | "media"; id: string; version?: number }[],
   targetParentId: string | null,
+  idempotencyKey = crypto.randomUUID(),
 ) {
   return apiClient<{ data: BackendLibraryItem[]; meta: { requestId: string } }>(
     "/api/library/items/batch-move",
     {
       method: "POST",
-      body: JSON.stringify({ items, targetParentId }),
+      body: JSON.stringify({ items, targetParentId, idempotencyKey }),
     },
   );
 }
