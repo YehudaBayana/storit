@@ -8,16 +8,19 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 - Phase 1 backend foundation/read API: **done**. Added migration 000014 integrity
   constraints, lazy root repair, Unicode NFKC case-folding, configured limits, and
   owner-scoped sorted/cursor-paginated contents plus path/metadata responses.
+- Phase 2 browse UI: **done**. Added `/library` browsing with lazy tree navigation,
+  breadcrumbs, paginated mixed contents, current-folder search, and persisted view/
+  sort preferences. Legacy `/folders` routes remain available.
 - Legacy `/api/folders` routes remain unchanged for the current UI.
-- **Next: Phase 2 — browse UI.**
+- **Next: Phase 3 — mutations.**
 
 ## Risks and verification
 
-- Backend unit, build, vet, changed-file formatting, and full integration checks
-  pass when run directly with `.env` setup. `yarn test-server` still fails in Yarn
-  parsing of `${DB_URL/.../...}` before running.
-- Latest `frontend/yarn verify` passes; Next.js 16.4.2 emits a security advisory.
-  No dependency upgrade was attempted.
+- `frontend/yarn verify` passes (build, lint, formatting, 3 suites/10 tests).
+- `yarn test-server` is blocked by Yarn parsing `${DB_URL/.../...}`; the equivalent
+  direct integration command passes all backend packages.
+- The read API omits media size metadata; size sorting is disabled and list sizes
+  show unavailable.
 - Historical risk remains: migration 000012 creates unused `folders_v2`, and its
   down migration can drop canonical data. Do not edit that applied migration.
 - Repository-wide `gofmt -l .` still reports two untouched pre-existing files:
@@ -25,7 +28,7 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 
 ## Phases
 
-2. **Browse UI (next)** → 3. Mutations → 4. Trash → 5. Interactions → 6. Polish.
+2. Browse UI **done** → 3. **Mutations (next)** → 4. Trash → 5. Interactions → 6. Polish.
 
 ## Agent method
 
@@ -37,7 +40,7 @@ commands, then record verified outcomes, blockers, and one next action.
 
 ```text
 Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. Read only the
-next phase's spec sections and applicable AGENTS.md; implement Phase 2 only, with
+next phase's spec sections and applicable AGENTS.md; implement Phase 3 only, with
 focused tests. Preserve unrelated work. Run `yarn test-server` and `frontend/yarn
 verify`, then update this handoff with concise verified progress, blockers, and the
 next action.

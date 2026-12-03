@@ -59,7 +59,7 @@ export function ResizableAppShell({ children }: { children: React.ReactNode }) {
         <Stack gap="xs" style={{ flex: 1, overflowY: "auto" }}>
           <NavLink
             component={Link}
-            href="/folders"
+            href="/library"
             label="Folders"
             leftSection={<FiFolder size="1.2rem" />}
             onClick={() => {
