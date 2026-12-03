@@ -38,6 +38,7 @@ import { getLibraryContents } from "../api/libraryBrowse";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 import { useFolderUndo } from "../hooks/useFolderUndo";
 import { useLibrarySelection } from "../hooks/useLibrarySelection";
+import { useLibrarySelectionShortcuts } from "../hooks/useLibrarySelectionShortcuts";
 import { LibraryMoveDialog } from "./LibraryMoveDialog";
 import { LibraryItemCollection, type LibraryFolderEditorState } from "./LibraryItemCollection";
 import { LibraryViewToolbar } from "./LibraryViewToolbar";
@@ -657,6 +658,14 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     }
   };
 
+  useLibrarySelectionShortcuts({
+    selectedItems,
+    hasCutItems: cutItems.size > 0,
+    onTrashSelected: trashSelectedItems,
+    onCutSelected: cutSelectedItems,
+    onPaste: pasteCutItems,
+  });
+
   const submitMoveItem = (event: FormEvent) => {
     event.preventDefault();
     if (!moveItem || !targetParentId) return;
@@ -783,6 +792,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         return;
       }
       if (!event.shiftKey && (event.key === "Delete" || event.key === "Backspace")) {
+        if (selectedItems.length > 0) return;
         const focusedItem = visibleItemsWithPendingFolder.find(
           (item) => item.id === focusedItemId && item.id !== "__creating_folder__",
         );
@@ -816,6 +826,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     selectAllItems,
     clearSelection,
     setIsSelectionMode,
+    selectedItems,
   ]);
 
   const notFound = isNotFoundState;

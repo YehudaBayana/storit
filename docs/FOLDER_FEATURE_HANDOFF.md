@@ -37,16 +37,16 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   cover navigation and option semantics. Added desktop click/modifier/range selection,
   capped Select All, selection-aware move/trash/cut/paste actions, mobile Select mode,
   500 ms touch context menus, item/background/root context menus, and Shift+F10 /
-  Context Menu key support. Focused tests cover selection limits, touch long-press,
-  menus, and the mobile toggle. Remaining: selection-aware Delete/Backspace and
-  keyboard Cut/Paste, then virtualization/caching/prefetching.
+  Context Menu key support. Selection-aware Delete/Backspace and keyboard Cut/Paste
+  now act on the selected set; focused shortcut tests cover both platforms, editing
+  fields, and empty-selection behavior. Remaining: virtualization/caching/prefetching.
 
 ## Risks and verification
 
-- `cd frontend && yarn verify` passes (build, lint, formatting, 11 suites/45 tests).
+- `cd frontend && yarn verify` passes (build, lint, formatting, 12 suites/50 tests).
 - `cd backend && go test ./...` passes.
 - `yarn test-server` remains blocked before Docker/tests: Yarn fails parsing the
-  `${DB_URL/@postgres:/@127.0.0.1:}` interpolation.
+  `${DB_URL/@postgres:/@127.0.0.1:}` interpolation; this run confirmed the blocker.
 - Focused Trash integration assertions remain unverified; the prior run could not
   authenticate to local PostgreSQL as `postgres`.
 - Undo rename/move checks server versions; undoing folder creation first verifies
@@ -64,9 +64,8 @@ Historical implementation phases: Browse UI, mutations, Trash, interactions, and
 undo-toast polish are implemented; Trash integration verification is pending.
 Spec Phase 4 (Polish/accessibility) is still in progress as noted above.
 
-Next action: implement selection-aware Delete/Backspace and keyboard Cut/Paste, then
-continue Phase 4 virtualization/caching/prefetching; the server-command interpolation
-blocker remains separate.
+Next action: implement Phase 4 virtualization/caching/prefetching; the server-command
+interpolation blocker remains separate.
 
 ## Agent method
 
