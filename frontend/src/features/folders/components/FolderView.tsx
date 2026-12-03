@@ -1,3 +1,4 @@
+// NOTE: looks like this component is deprecated and we should have all the folders features and logics in the library view and not here, this file looks deprecated and if it is not, then it must re-use same components from the library section
 "use client";
 import React, { useState, useMemo } from "react";
 import { Text, Stack, Box, Group, Overlay, Center, Button, Menu } from "@mantine/core";
