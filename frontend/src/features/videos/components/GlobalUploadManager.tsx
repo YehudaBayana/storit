@@ -38,6 +38,7 @@ export function GlobalUploadManager() {
     setOnSuccessCallback(() => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
       queryClient.invalidateQueries({ queryKey: ["videos"] });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     });
   }, [queryClient, setOnSuccessCallback]);
 

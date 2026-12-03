@@ -51,6 +51,7 @@ export function useFolderViewLogic() {
       queryClient.invalidateQueries({ queryKey: ["folders"] });
       queryClient.invalidateQueries({ queryKey: ["folderContents"] });
       queryClient.invalidateQueries({ queryKey: ["videos"] });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
       showToast("Video deleted successfully");
       setVideoToDelete(null);
     },

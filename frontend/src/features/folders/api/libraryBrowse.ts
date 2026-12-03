@@ -152,6 +152,7 @@ export function getLibraryContents(
     sort: "name" | "createdAt" | "updatedAt";
     direction: "asc" | "desc";
     cursor?: string;
+    limit?: number;
   },
 ) {
   return apiClient<LibraryContentsPage>(
@@ -161,6 +162,7 @@ export function getLibraryContents(
         sort: options.sort,
         direction: options.direction,
         cursor: options.cursor,
+        limit: options.limit,
       },
     },
   );

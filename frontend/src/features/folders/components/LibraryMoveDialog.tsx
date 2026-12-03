@@ -7,6 +7,7 @@ import type { FolderTreeNode, LibraryBrowseItem, LibraryCapabilities } from "../
 import { LibraryMoveDestinationTree } from "./LibraryMoveDestinationTree";
 
 interface LibraryMoveDialogProps {
+  userId: string | null;
   item: LibraryBrowseItem | null;
   itemCount: number;
   sourcePath: string;
@@ -29,6 +30,7 @@ interface LibraryMoveDialogProps {
 }
 
 export function LibraryMoveDialog({
+  userId,
   item,
   itemCount,
   sourcePath,
@@ -73,6 +75,8 @@ export function LibraryMoveDialog({
             <Skeleton h={240} />
           ) : (
             <LibraryMoveDestinationTree
+              key={userId ?? "anonymous"}
+              userId={userId}
               nodes={nodes}
               itemId={item?.id ?? ""}
               currentParentId={item?.folder_id ?? null}

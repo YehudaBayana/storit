@@ -15,6 +15,7 @@ import {
 } from "../utils/libraryBrowse";
 
 interface LibraryMoveDestinationTreeProps {
+  userId: string | null;
   nodes: FolderTreeNode[];
   itemId: string;
   currentParentId: string | null;
@@ -26,6 +27,7 @@ interface LibraryMoveDestinationTreeProps {
 }
 
 export function LibraryMoveDestinationTree({
+  userId,
   nodes,
   itemId,
   currentParentId,
@@ -86,8 +88,9 @@ export function LibraryMoveDestinationTree({
     });
     try {
       const childNodes = await queryClient.fetchQuery({
-        queryKey: libraryBrowseKeys.tree(parentId, 1),
+        queryKey: libraryBrowseKeys.tree(parentId, 1, userId),
         queryFn: () => getFolderTree(parentId, 1),
+        staleTime: 30_000,
       });
       addTreeNodes(childNodes);
       setLoadedParentIds((currentIds) => new Set(currentIds).add(parentId));

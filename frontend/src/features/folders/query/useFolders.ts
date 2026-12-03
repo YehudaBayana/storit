@@ -62,6 +62,7 @@ export function useCreateFolder() {
     mutationFn: createFolder,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }
@@ -78,6 +79,7 @@ export function useUpdateFolder() {
     }) => updateFolder(id, patch),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }
@@ -89,6 +91,7 @@ export function useDeleteFolder() {
       itemType === "folder" ? deleteFolder(id) : deleteLibraryItem(id, itemType),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }

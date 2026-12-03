@@ -59,6 +59,9 @@ function isNotFound(error: unknown) {
   return error instanceof ApiError && error.status === 404;
 }
 
+const LIBRARY_GRID_COLUMN_MIN_WIDTH = 160;
+const LIBRARY_GRID_GAP = 16;
+
 export function LibraryView({ folderId }: LibraryViewProps) {
   const router = useRouter();
   const currentUserQuery = useGetCurrentUser();
@@ -87,19 +90,23 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const [focusAnnouncement, setFocusAnnouncement] = useState("");
   const resizeStart = useRef<{ pointerX: number; width: number } | null>(null);
   const libraryItemRefs = useRef(new Map<string, HTMLButtonElement>());
+  const virtualFocusItemRef = useRef<((itemId: string) => void) | null>(null);
   const libraryCollectionRef = useRef<HTMLElement | null>(null);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const libraryHeadingRef = useRef<HTMLElement | null>(null);
   const previousVisibleItemsRef = useRef<LibraryBrowseItem[]>([]);
   const restoreItemFocusRef = useRef<string | null>(null);
   const restoredInitialFolder = useRef(false);
+  const currentUserId = currentUserQuery.data?.user.id ?? null;
   const serverSort = getServerSort(preferences.sortOption);
-  const pathQuery = useLibraryFolderPath(folderId);
-  const moveTreeQuery = useLibraryFolderTree(undefined, 2, moveItem !== null);
-  const capabilitiesQuery = useLibraryCapabilities();
+  const pathQuery = useLibraryFolderPath(folderId, currentUserId);
+  const moveTreeQuery = useLibraryFolderTree(undefined, 2, moveItem !== null, currentUserId);
+  const capabilitiesQuery = useLibraryCapabilities(currentUserId);
   const contentsQuery = useLibraryContents(
     folderId ?? "root",
     serverSort.sort,
     serverSort.direction,
+    currentUserId,
   );
   const createFolderMutation = useCreateLibraryFolder();
   const renameFolderMutation = useRenameLibraryFolder();
@@ -363,10 +370,16 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     }
   };
 
-  const focusLibraryItem = (itemId: string) => {
+  const focusLibraryItem = useCallback((itemId: string) => {
     setFocusedItemId(itemId);
-    libraryItemRefs.current.get(itemId)?.focus();
-  };
+    const itemElement = libraryItemRefs.current.get(itemId);
+    if (itemElement) itemElement.focus();
+    else virtualFocusItemRef.current?.(itemId);
+  }, []);
+
+  const registerVirtualFocus = useCallback((focusItem: ((itemId: string) => void) | null) => {
+    virtualFocusItemRef.current = focusItem;
+  }, []);
 
   const handleLibraryItemKeyDown = (
     event: ReactKeyboardEvent<HTMLButtonElement>,
@@ -407,16 +420,20 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     );
     if (itemIndex < 0) return;
 
-    const itemRects = visibleItemsWithPendingFolder.map((visibleItem) =>
-      libraryItemRefs.current.get(visibleItem.id)?.getBoundingClientRect(),
-    );
-    const currentRect = itemRects[itemIndex];
+    const currentRect = libraryItemRefs.current.get(item.id)?.getBoundingClientRect();
     const viewportHeight = libraryCollectionRef.current?.clientHeight ?? 0;
+    const collectionWidth =
+      libraryCollectionRef.current
+        ?.querySelector<HTMLElement>("[data-library-item-collection]")
+        ?.getBoundingClientRect().width ?? 0;
     const columns =
-      preferences.viewMode === "grid" && itemRects[0]
+      preferences.viewMode === "grid" && collectionWidth > 0
         ? Math.max(
             1,
-            itemRects.filter((rect) => rect && Math.abs(rect.top - itemRects[0]!.top) < 1).length,
+            Math.floor(
+              (collectionWidth + LIBRARY_GRID_GAP) /
+                (LIBRARY_GRID_COLUMN_MIN_WIDTH + LIBRARY_GRID_GAP),
+            ),
           )
         : 1;
     const rowsPerPage =
@@ -456,21 +473,21 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       );
       window.requestAnimationFrame(() => {
         if (fallbackItem) {
-          libraryItemRefs.current.get(fallbackItem.id)?.focus();
+          focusLibraryItem(fallbackItem.id);
         } else {
           libraryHeadingRef.current?.focus();
         }
       });
     }
     previousVisibleItemsRef.current = visibleItemsWithPendingFolder;
-  }, [currentFolderName, focusedItemId, visibleItemsWithPendingFolder]);
+  }, [currentFolderName, focusLibraryItem, focusedItemId, visibleItemsWithPendingFolder]);
 
   useEffect(() => {
     if (folderEditor || !restoreItemFocusRef.current) return;
     const itemId = restoreItemFocusRef.current;
     restoreItemFocusRef.current = null;
-    window.requestAnimationFrame(() => libraryItemRefs.current.get(itemId)?.focus());
-  }, [folderEditor, visibleItemsWithPendingFolder]);
+    window.requestAnimationFrame(() => focusLibraryItem(itemId));
+  }, [focusLibraryItem, folderEditor, visibleItemsWithPendingFolder]);
 
   useEffect(() => {
     if (folderId && isNotFoundState) window.localStorage.removeItem(lastFolderKey);
@@ -486,6 +503,43 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     void pathQuery.refetch();
     void contentsQuery.refetch();
   };
+
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    const scrollElement = libraryCollectionRef.current;
+    if (
+      !sentinel ||
+      !scrollElement ||
+      !hasNextPage ||
+      contentsQuery.isFetchingNextPage ||
+      pathQuery.isError ||
+      contentsQuery.isError ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return;
+    }
+
+    let isFetchingPage = false;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting) && !isFetchingPage) {
+          isFetchingPage = true;
+          void fetchNextPage().finally(() => {
+            isFetchingPage = false;
+          });
+        }
+      },
+      { root: scrollElement, rootMargin: "400px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    fetchNextPage,
+    hasNextPage,
+    contentsQuery.isFetchingNextPage,
+    contentsQuery.isError,
+    pathQuery.isError,
+  ]);
 
   const startCreateFolder = (parentId = currentPath.at(-1)?.id ?? null) => {
     setMutationName("Untitled Folder");
@@ -888,7 +942,8 @@ export function LibraryView({ folderId }: LibraryViewProps) {
 
   const sidebar = (
     <LibrarySidebar
-      key={folderId ?? "library-root"}
+      key={`${currentUserId ?? "anonymous"}:${folderId ?? "library-root"}`}
+      userId={currentUserId}
       currentFolderId={folderId}
       currentPathIds={currentPath.map((folder) => folder.id)}
       onNavigate={navigateToFolder}
@@ -1137,6 +1192,8 @@ export function LibraryView({ folderId }: LibraryViewProps) {
               ) : (
                 <LibraryItemCollection
                   items={visibleItemsWithPendingFolder}
+                  totalItemCount={totalItems + (pendingFolder ? 1 : 0)}
+                  scrollElementRef={libraryCollectionRef}
                   viewMode={preferences.viewMode}
                   currentFolderName={currentFolderName}
                   focusedItemId={focusedItemId}
@@ -1153,6 +1210,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                     if (element) libraryItemRefs.current.set(itemId, element);
                     else libraryItemRefs.current.delete(itemId);
                   }}
+                  onRegisterVirtualFocus={registerVirtualFocus}
                   onFocusItem={(item) => {
                     setFocusedItemId(item.id);
                     setFocusAnnouncement(
@@ -1180,15 +1238,17 @@ export function LibraryView({ folderId }: LibraryViewProps) {
               )}
 
               {contentsQuery.hasNextPage && !hasContentError && (
-                <Group justify="center" py="md">
-                  <Button
-                    variant="light"
-                    loading={contentsQuery.isFetchingNextPage}
-                    onClick={() => void contentsQuery.fetchNextPage()}
-                  >
-                    Load more
-                  </Button>
-                </Group>
+                <Box ref={loadMoreRef} py="md">
+                  <Group justify="center">
+                    <Button
+                      variant="light"
+                      loading={contentsQuery.isFetchingNextPage}
+                      onClick={() => void contentsQuery.fetchNextPage()}
+                    >
+                      Load more
+                    </Button>
+                  </Group>
+                </Box>
               )}
             </Box>
           </Menu.ContextMenu>
@@ -1244,6 +1304,8 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         {sidebar}
       </Drawer>
       <LibraryMoveDialog
+        key={currentUserId ?? "anonymous"}
+        userId={currentUserId}
         item={moveItem}
         itemCount={moveSelectionCount}
         sourcePath={currentPath.map((folder) => folder.name).join(" / ") || "My Library"}

@@ -12,31 +12,42 @@ import {
 import type { LibraryFolderMutationResult } from "../api/libraryBrowse";
 
 export const libraryBrowseKeys = {
-  capabilities: ["library", "capabilities"] as const,
-  tree: (rootId: string | null, depth: number) => ["library", "tree", rootId, depth] as const,
-  path: (folderId: string) => ["library", "path", folderId] as const,
-  contents: (folderId: string, sort: string, direction: string) =>
-    ["library", "contents", folderId, sort, direction] as const,
+  capabilities: (userId: string | null = null) => ["library", "capabilities", userId] as const,
+  tree: (rootId: string | null, depth: number, userId: string | null = null) =>
+    ["library", "tree", userId, rootId, depth] as const,
+  path: (folderId: string, userId: string | null = null) =>
+    ["library", "path", userId, folderId] as const,
+  contents: (folderId: string, sort: string, direction: string, userId: string | null = null) =>
+    ["library", "contents", userId, folderId, sort, direction] as const,
 };
 
-export function useLibraryCapabilities() {
+const LIBRARY_CACHE_STALE_TIME = 30_000;
+const LIBRARY_CONTENTS_PAGE_SIZE = 200;
+
+export function useLibraryCapabilities(userId: string | null = null) {
   return useQuery({
-    queryKey: libraryBrowseKeys.capabilities,
+    queryKey: libraryBrowseKeys.capabilities(userId),
     queryFn: getLibraryCapabilities,
   });
 }
 
-export function useLibraryFolderTree(rootId?: string, depth = 2, enabled = true) {
+export function useLibraryFolderTree(
+  rootId?: string,
+  depth = 2,
+  enabled = true,
+  userId: string | null = null,
+) {
   return useQuery({
-    queryKey: libraryBrowseKeys.tree(rootId ?? null, depth),
+    queryKey: libraryBrowseKeys.tree(rootId ?? null, depth, userId),
     queryFn: () => getFolderTree(rootId, depth),
     enabled,
+    staleTime: LIBRARY_CACHE_STALE_TIME,
   });
 }
 
-export function useLibraryFolderPath(folderId: string | null) {
+export function useLibraryFolderPath(folderId: string | null, userId: string | null = null) {
   return useQuery({
-    queryKey: libraryBrowseKeys.path(folderId ?? "root"),
+    queryKey: libraryBrowseKeys.path(folderId ?? "root", userId),
     queryFn: () => getLibraryFolderPath(folderId ?? "root"),
   });
 }
@@ -45,13 +56,20 @@ export function useLibraryContents(
   folderId: string,
   sort: "name" | "createdAt" | "updatedAt",
   direction: "asc" | "desc",
+  userId: string | null = null,
 ) {
   return useInfiniteQuery({
-    queryKey: libraryBrowseKeys.contents(folderId, sort, direction),
+    queryKey: libraryBrowseKeys.contents(folderId, sort, direction, userId),
     queryFn: ({ pageParam }) =>
-      getLibraryContents(folderId, { sort, direction, cursor: pageParam }),
+      getLibraryContents(folderId, {
+        sort,
+        direction,
+        cursor: pageParam,
+        limit: LIBRARY_CONTENTS_PAGE_SIZE,
+      }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.meta.nextCursor || undefined,
+    staleTime: LIBRARY_CACHE_STALE_TIME,
   });
 }
 

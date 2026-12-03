@@ -49,6 +49,7 @@ export function useUpdateVideo() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: videoKeys.all });
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }
@@ -65,6 +66,7 @@ export function useUploadVideo() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: videoKeys.all });
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }
@@ -81,6 +83,7 @@ export function useDeleteVideo() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: videoKeys.all });
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["library"] });
     },
   });
 }

@@ -1,10 +1,16 @@
 "use client";
 
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Group, Stack, Text } from "@mantine/core";
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import type { KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 import type { LibraryViewMode } from "../utils/libraryBrowse";
 import { LibraryItemCard } from "./LibraryItemCard";
+
+const VIRTUALIZATION_THRESHOLD = 100;
+const GRID_COLUMN_MIN_WIDTH = 160;
+const GRID_GAP = 16;
 
 export type LibraryFolderEditorState =
   | { kind: "create"; error: string | null; idempotencyKey: string }
@@ -12,6 +18,8 @@ export type LibraryFolderEditorState =
 
 interface LibraryItemCollectionProps {
   items: LibraryBrowseItem[];
+  totalItemCount: number;
+  scrollElementRef: RefObject<HTMLElement | null>;
   viewMode: LibraryViewMode;
   currentFolderName: string;
   focusedItemId: string | null;
@@ -25,6 +33,7 @@ interface LibraryItemCollectionProps {
   isCreatePending: boolean;
   isRenamePending: boolean;
   onSetItemRef: (itemId: string, element: HTMLButtonElement | null) => void;
+  onRegisterVirtualFocus: (focusItem: ((itemId: string) => void) | null) => void;
   onFocusItem: (item: LibraryBrowseItem) => void;
   onItemKeyDown: (event: KeyboardEvent<HTMLButtonElement>, item: LibraryBrowseItem) => void;
   onEditValueChange: (value: string) => void;
@@ -43,6 +52,8 @@ interface LibraryItemCollectionProps {
 
 export function LibraryItemCollection({
   items,
+  totalItemCount,
+  scrollElementRef,
   viewMode,
   currentFolderName,
   focusedItemId,
@@ -56,6 +67,7 @@ export function LibraryItemCollection({
   isCreatePending,
   isRenamePending,
   onSetItemRef,
+  onRegisterVirtualFocus,
   onFocusItem,
   onItemKeyDown,
   onEditValueChange,
@@ -71,7 +83,84 @@ export function LibraryItemCollection({
   onMove,
   onTrash,
 }: LibraryItemCollectionProps) {
-  const renderItem = (item: LibraryBrowseItem) => {
+  const collectionElementRef = useRef<HTMLDivElement | null>(null);
+  const itemElementRefs = useRef(new Map<string, HTMLButtonElement>());
+  const [collectionWidth, setCollectionWidth] = useState(0);
+  const [pendingFocusItemId, setPendingFocusItemId] = useState<string | null>(null);
+  const isVirtualized = items.length > VIRTUALIZATION_THRESHOLD;
+  const columnCount =
+    viewMode === "grid"
+      ? Math.max(1, Math.floor((collectionWidth + GRID_GAP) / (GRID_COLUMN_MIN_WIDTH + GRID_GAP)))
+      : 1;
+  const rowCount = viewMode === "grid" ? Math.ceil(items.length / columnCount) : items.length;
+  const scrollMargin = (() => {
+    const scrollElement = scrollElementRef.current;
+    const collectionElement = collectionElementRef.current;
+    if (!scrollElement || !collectionElement) return 0;
+    return (
+      collectionElement.getBoundingClientRect().top -
+      scrollElement.getBoundingClientRect().top +
+      scrollElement.scrollTop
+    );
+  })();
+  const virtualizer = useVirtualizer({
+    count: isVirtualized ? rowCount : 0,
+    getScrollElement: () => scrollElementRef.current,
+    estimateSize: () => (viewMode === "grid" ? 220 : 64),
+    overscan: 5,
+    scrollMargin,
+  });
+  const virtualRows = virtualizer.getVirtualItems();
+  const virtualContentHeight = Math.max(0, virtualizer.getTotalSize() - scrollMargin);
+
+  useEffect(() => {
+    const collectionElement = collectionElementRef.current;
+    if (!collectionElement) return;
+    const measureWidth = () => setCollectionWidth(collectionElement.getBoundingClientRect().width);
+    measureWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const resizeObserver = new ResizeObserver(measureWidth);
+    resizeObserver.observe(collectionElement);
+    return () => resizeObserver.disconnect();
+  }, []);
+
+  const focusItemById = useCallback(
+    (itemId: string) => {
+      const itemIndex = items.findIndex((item) => item.id === itemId);
+      if (itemIndex < 0) return;
+      const itemElement = itemElementRefs.current.get(itemId);
+      if (itemElement) {
+        itemElement.focus();
+        return;
+      }
+      if (!isVirtualized) return;
+      setPendingFocusItemId(itemId);
+      virtualizer.scrollToIndex(
+        viewMode === "grid" ? Math.floor(itemIndex / columnCount) : itemIndex,
+        { align: "auto" },
+      );
+    },
+    [columnCount, isVirtualized, items, viewMode, virtualizer],
+  );
+
+  useEffect(() => {
+    onRegisterVirtualFocus(focusItemById);
+    return () => onRegisterVirtualFocus(null);
+  }, [focusItemById, onRegisterVirtualFocus]);
+
+  useEffect(() => {
+    if (!pendingFocusItemId) return;
+    const itemElement = itemElementRefs.current.get(pendingFocusItemId);
+    if (!itemElement) return;
+    itemElement.focus();
+    setPendingFocusItemId(null);
+  }, [pendingFocusItemId, virtualRows]);
+
+  const clearSelectionFromBackground = (event: MouseEvent<HTMLElement>) => {
+    if (event.target === event.currentTarget) onClearSelection();
+  };
+
+  const renderItem = (item: LibraryBrowseItem, itemIndex: number) => {
     const isPendingFolder = item.id === "__creating_folder__";
     const isRenamingItem = folderEditor?.kind === "rename" && folderEditor.item.id === item.id;
     const isEditingItem = isPendingFolder || isRenamingItem;
@@ -85,8 +174,14 @@ export function LibraryItemCollection({
           isSelected={selectedItemIds.has(item.id)}
           isCut={cutItemIds.has(item.id)}
           isSelectionMode={isSelectionMode}
-          primaryActionRef={(element) => onSetItemRef(item.id, element)}
+          primaryActionRef={(element) => {
+            if (element) itemElementRefs.current.set(item.id, element);
+            else itemElementRefs.current.delete(item.id);
+            onSetItemRef(item.id, element);
+          }}
           primaryActionTabIndex={activeFocusedItemId === item.id ? 0 : -1}
+          positionInSet={itemIndex + 1}
+          setSize={totalItemCount}
           onPrimaryActionFocus={() => onFocusItem(item)}
           onPrimaryActionKeyDown={(event) => onItemKeyDown(event, item)}
           onSelect={(event) => onSelect(item, event)}
@@ -108,30 +203,65 @@ export function LibraryItemCollection({
       </Box>
     );
   };
-  const clearSelectionFromBackground = (event: MouseEvent<HTMLElement>) => {
-    if (event.target === event.currentTarget) onClearSelection();
-  };
+
+  const virtualRowsContent = virtualRows.map((virtualRow) => {
+    const firstItemIndex = viewMode === "grid" ? virtualRow.index * columnCount : virtualRow.index;
+    const rowItems =
+      viewMode === "grid"
+        ? items.slice(firstItemIndex, firstItemIndex + columnCount)
+        : [items[firstItemIndex]].filter((item): item is LibraryBrowseItem => item !== undefined);
+    return (
+      <Box
+        key={virtualRow.key}
+        role="presentation"
+        data-index={virtualRow.index}
+        ref={virtualizer.measureElement}
+        onClick={clearSelectionFromBackground}
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: "100%",
+          transform: `translateY(${virtualRow.start - scrollMargin}px)`,
+          display: viewMode === "grid" ? "grid" : undefined,
+          gridTemplateColumns:
+            viewMode === "grid" ? `repeat(${columnCount}, minmax(0, 1fr))` : undefined,
+          gap: viewMode === "grid" ? GRID_GAP : undefined,
+        }}
+      >
+        {rowItems.map((item, rowItemIndex) => renderItem(item, firstItemIndex + rowItemIndex))}
+      </Box>
+    );
+  });
 
   if (viewMode === "grid") {
     return (
       <Box
+        ref={collectionElementRef}
         role="listbox"
+        data-library-item-collection
         aria-label={`${currentFolderName} contents`}
         aria-multiselectable
         onClick={clearSelectionFromBackground}
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
-          gap: 16,
-        }}
+        style={
+          isVirtualized
+            ? { position: "relative", height: virtualContentHeight }
+            : {
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
+                gap: GRID_GAP,
+              }
+        }
       >
-        {items.map(renderItem)}
+        {isVirtualized
+          ? virtualRowsContent
+          : items.map((item, itemIndex) => renderItem(item, itemIndex))}
       </Box>
     );
   }
 
   return (
-    <Stack gap={0} onClick={clearSelectionFromBackground}>
+    <Stack gap={0}>
       <Group wrap="nowrap" gap="md" px={10} pb="xs">
         <Text size="xs" fw={700} c="dimmed" style={{ flex: 1 }}>
           NAME
@@ -146,15 +276,21 @@ export function LibraryItemCollection({
           MODIFIED
         </Text>
       </Group>
-      <Stack
+      <Box
+        ref={collectionElementRef}
         role="listbox"
+        data-library-item-collection
         aria-label={`${currentFolderName} contents`}
         aria-multiselectable
-        gap={0}
         onClick={clearSelectionFromBackground}
+        style={isVirtualized ? { position: "relative", height: virtualContentHeight } : undefined}
       >
-        {items.map(renderItem)}
-      </Stack>
+        {isVirtualized ? (
+          virtualRowsContent
+        ) : (
+          <Stack gap={0}>{items.map((item, itemIndex) => renderItem(item, itemIndex))}</Stack>
+        )}
+      </Box>
     </Stack>
   );
 }

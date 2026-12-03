@@ -24,6 +24,8 @@ interface LibraryItemCardProps {
   isSelectionMode?: boolean;
   primaryActionRef?: (element: HTMLButtonElement | null) => void;
   primaryActionTabIndex?: number;
+  positionInSet?: number;
+  setSize?: number;
   contextMenuContent?: ReactNode;
   onSelect?: (event?: MouseEvent) => void;
   onContextMenu?: (event: MouseEvent) => void;
@@ -52,6 +54,8 @@ export function LibraryItemCard({
   isSelectionMode = false,
   primaryActionRef,
   primaryActionTabIndex = 0,
+  positionInSet,
+  setSize,
   contextMenuContent,
   onSelect,
   onContextMenu,
@@ -181,6 +185,8 @@ export function LibraryItemCard({
                     ref={primaryActionRef}
                     role="option"
                     aria-selected={isSelected}
+                    aria-posinset={positionInSet}
+                    aria-setsize={setSize}
                     tabIndex={primaryActionTabIndex}
                     aria-label={`${isSelectionMode ? "Select" : "Open"} ${typeLabel.toLocaleLowerCase()} ${item.name}`}
                     style={{
@@ -288,6 +294,8 @@ export function LibraryItemCard({
                 ref={primaryActionRef}
                 role="option"
                 aria-selected={isSelected}
+                aria-posinset={positionInSet}
+                aria-setsize={setSize}
                 tabIndex={primaryActionTabIndex}
                 aria-label={`${isSelectionMode ? "Select" : "Open"} ${typeLabel.toLocaleLowerCase()} ${item.name}`}
                 style={{ width: "100%", textAlign: "left", borderRadius: 6, padding: 8 }}
@@ -311,6 +319,7 @@ export function LibraryItemCard({
                     <Image
                       src={getVideoThumbnailUrl(item.id)}
                       alt=""
+                      loading="lazy"
                       w="100%"
                       h="100%"
                       fit="cover"

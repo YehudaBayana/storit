@@ -1,10 +1,21 @@
-import { describe, expect, it, jest } from "@jest/globals";
+import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@/test-utils";
+import { act, fireEvent, render, screen } from "@/test-utils";
 import { folderKeys } from "../query/useFolders";
 import { libraryBrowseKeys } from "../query/useLibraryBrowse";
 import type { FolderTreeNode } from "../api/libraryBrowse";
 import { LibrarySidebar } from "./LibrarySidebar";
+
+const originalFetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+
+afterEach(() => {
+  jest.useRealTimers();
+  if (originalFetchDescriptor) {
+    Object.defineProperty(globalThis, "fetch", originalFetchDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, "fetch");
+  }
+});
 
 const folderTreeNodes: FolderTreeNode[] = [
   {
@@ -30,16 +41,18 @@ function renderSidebar(
   currentPathIds: string[],
   onNavigate = jest.fn(),
   onCreateFolderInsideRoot = jest.fn(),
+  treeNodes = folderTreeNodes,
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   });
-  queryClient.setQueryData(libraryBrowseKeys.tree(null, 2), folderTreeNodes);
+  queryClient.setQueryData(libraryBrowseKeys.tree(null, 2), treeNodes);
   queryClient.setQueryData([...folderKeys.trash(), "count"], 0);
 
   return render(
     <QueryClientProvider client={queryClient}>
       <LibrarySidebar
+        userId={null}
         currentFolderId={currentFolderId}
         currentPathIds={currentPathIds}
         onNavigate={onNavigate}
@@ -96,5 +109,29 @@ describe("LibrarySidebar", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "New Folder Inside" }));
 
     expect(onCreateFolderInsideRoot).toHaveBeenCalledWith("root");
+  });
+
+  it("prefetches a folder's children after it stays hovered for 150 ms", () => {
+    jest.useFakeTimers();
+    const fetchRequest = jest.fn<typeof fetch>().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: [], meta: { requestId: "test-request" } }),
+    } as Response);
+    Object.defineProperty(globalThis, "fetch", { configurable: true, value: fetchRequest });
+    const prefetchableTreeNodes = folderTreeNodes.map((node) =>
+      node.id === "folder-1" ? { ...node, childCount: 1, hasChildren: true } : node,
+    );
+    renderSidebar("folder-1", ["root", "folder-1"], jest.fn(), jest.fn(), prefetchableTreeNodes);
+
+    fireEvent.focusIn(screen.getByRole("treeitem", { name: "Travel" }));
+    act(() => jest.advanceTimersByTime(149));
+    expect(fetchRequest).not.toHaveBeenCalled();
+
+    act(() => jest.advanceTimersByTime(1));
+    expect(fetchRequest).toHaveBeenCalledTimes(1);
+    expect(String(fetchRequest.mock.calls[0]?.[0])).toContain(
+      "/api/library/tree?rootId=folder-1&depth=1",
+    );
   });
 });

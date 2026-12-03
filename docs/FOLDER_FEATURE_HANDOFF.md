@@ -30,7 +30,7 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 - Phase 6 Polish: fixed undo-toast timing so hover/focus pauses its remaining display
   time and extends the matching undo deadline by the same interval. Added focused timer
   and deadline tests.
-- Spec Phase 4 Polish/accessibility: **in progress**. Sidebar tree semantics and
+- Spec Phase 4 Polish/accessibility: **done**. Sidebar tree semantics and
   keyboard navigation are tested. Main contents now expose listbox/options with
   roving focus, grid/list Arrow/Home/End/Page navigation, Enter/F2 behavior, focus
   recovery after item removal/edit, and polite focus announcements. Focused tests
@@ -39,14 +39,18 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   500 ms touch context menus, item/background/root context menus, and Shift+F10 /
   Context Menu key support. Selection-aware Delete/Backspace and keyboard Cut/Paste
   now act on the selected set; focused shortcut tests cover both platforms, editing
-  fields, and empty-selection behavior. Remaining: virtualization/caching/prefetching.
+  fields, and empty-selection behavior.
+  Added 200-item pages, user-scoped 30-second contents caching with mutation
+  invalidation, 150 ms sidebar child prefetch, 400 px infinite loading, lazy
+  thumbnails, and focus-aware grid/list virtualization above 100 items.
 
 ## Risks and verification
 
-- `cd frontend && yarn verify` passes (build, lint, formatting, 12 suites/50 tests).
+- `cd frontend && yarn verify` passes (build, lint, formatting, 14 suites/55 tests).
+  Lint reports one React Compiler skip warning from TanStack Virtual.
 - `cd backend && go test ./...` passes.
-- `yarn test-server` remains blocked before Docker/tests: Yarn fails parsing the
-  `${DB_URL/@postgres:/@127.0.0.1:}` interpolation; this run confirmed the blocker.
+- `yarn test-server` remains blocked before Docker/tests: Yarn reports a syntax error
+  parsing `${DB_URL/@postgres:/@127.0.0.1:}`; this run reconfirmed the blocker.
 - Focused Trash integration assertions remain unverified; the prior run could not
   authenticate to local PostgreSQL as `postgres`.
 - Undo rename/move checks server versions; undoing folder creation first verifies
@@ -62,10 +66,9 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 
 Historical implementation phases: Browse UI, mutations, Trash, interactions, and
 undo-toast polish are implemented; Trash integration verification is pending.
-Spec Phase 4 (Polish/accessibility) is still in progress as noted above.
+Spec Phase 4 (Polish/accessibility and performance) is complete.
 
-Next action: implement Phase 4 virtualization/caching/prefetching; the server-command
-interpolation blocker remains separate.
+Next action: repair the root `test-server` Yarn interpolation and rerun DB-backed tests.
 
 ## Agent method
 
@@ -76,8 +79,8 @@ commands, then record verified outcomes, blockers, and one next action.
 ## Paste-ready continuation prompt
 
 ```text
-Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. Implement the
-next Phase 4 accessibility slice only; read the relevant spec sections and applicable
-AGENTS.md. Add focused tests, preserve unrelated work, run both required verification
-commands, and update this handoff with concise verified progress, blockers, and next action.
+Continue Storit's folder feature from docs/FOLDER_FEATURE_HANDOFF.md. Phase 4 is
+complete; first unblock `yarn test-server` and verify the DB-backed Trash cases.
+Preserve unrelated work and update this handoff with concise verified progress,
+blockers, and one next action.
 ```

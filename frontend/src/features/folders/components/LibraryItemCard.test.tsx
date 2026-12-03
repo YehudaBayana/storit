@@ -12,6 +12,14 @@ const folder: LibraryBrowseItem = {
   created_at: "2025-01-01T00:00:00Z",
   updated_at: "2025-01-01T00:00:00Z",
 };
+const media: LibraryBrowseItem = {
+  id: "media-1",
+  item_type: "media",
+  name: "Example video",
+  version: 1,
+  created_at: "2025-01-01T00:00:00Z",
+  updated_at: "2025-01-01T00:00:00Z",
+};
 
 describe("LibraryItemCard", () => {
   it("exposes the focused option state and forwards keyboard navigation", () => {
@@ -112,5 +120,20 @@ describe("LibraryItemCard", () => {
 
     expect(screen.getByRole("menuitem", { name: "Open" })).toBeTruthy();
     jest.useRealTimers();
+  });
+
+  it("lazy-loads media thumbnails in the grid view", () => {
+    const { container } = render(
+      <LibraryItemCard
+        item={media}
+        viewMode="grid"
+        onOpen={jest.fn()}
+        onRename={jest.fn()}
+        onMove={jest.fn()}
+        onTrash={jest.fn()}
+      />,
+    );
+
+    expect(container.querySelector("img")?.getAttribute("loading")).toBe("lazy");
   });
 });

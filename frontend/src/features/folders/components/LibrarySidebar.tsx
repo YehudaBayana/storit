@@ -19,6 +19,7 @@ import { libraryBrowseKeys, useLibraryFolderTree } from "../query/useLibraryBrow
 import { useTrashBatchCount } from "../query/useFolders";
 
 interface LibrarySidebarProps {
+  userId: string | null;
   currentFolderId: string | null;
   currentPathIds: string[];
   onNavigate: (folderId: string | null) => void;
@@ -27,6 +28,7 @@ interface LibrarySidebarProps {
 }
 
 export function LibrarySidebar({
+  userId,
   currentFolderId,
   currentPathIds,
   onNavigate,
@@ -34,7 +36,7 @@ export function LibrarySidebar({
   onCreateFolderInsideRoot,
 }: LibrarySidebarProps) {
   const queryClient = useQueryClient();
-  const treeQuery = useLibraryFolderTree(undefined, 2);
+  const treeQuery = useLibraryFolderTree(undefined, 2, true, userId);
   const trashCountQuery = useTrashBatchCount();
   const [additionalTreeNodes, setAdditionalTreeNodes] = useState<FolderTreeNode[]>([]);
   const [expandedIds, setExpandedIds] = useState<Set<string> | null>(null);
@@ -47,6 +49,9 @@ export function LibrarySidebar({
     nodeId: string;
   } | null>(null);
   const treeNodeRefs = useRef(new Map<string, HTMLElement>());
+  const prefetchTimeoutsRef = useRef(new Map<string, number>());
+  const hoveredNodeIdsRef = useRef(new Set<string>());
+  const focusedNodeIdsRef = useRef(new Set<string>());
   const treeNodes = useMemo(
     () => [...(treeQuery.data ?? []), ...additionalTreeNodes],
     [additionalTreeNodes, treeQuery.data],
@@ -84,6 +89,64 @@ export function LibrarySidebar({
     return visibleNodes;
   }, [expandedTreeNodes, treeNodes]);
 
+  const cancelTreePrefetch = (nodeId: string) => {
+    if (hoveredNodeIdsRef.current.has(nodeId) || focusedNodeIdsRef.current.has(nodeId)) return;
+    const timeoutId = prefetchTimeoutsRef.current.get(nodeId);
+    if (timeoutId === undefined) return;
+    window.clearTimeout(timeoutId);
+    prefetchTimeoutsRef.current.delete(nodeId);
+  };
+
+  const scheduleTreePrefetch = (node: FolderTreeNode) => {
+    if (
+      !node.hasChildren ||
+      loadedParents.has(node.id) ||
+      treeNodes.some((candidate) => candidate.parentId === node.id) ||
+      prefetchTimeoutsRef.current.has(node.id)
+    ) {
+      return;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      prefetchTimeoutsRef.current.delete(node.id);
+      void queryClient.prefetchQuery({
+        queryKey: libraryBrowseKeys.tree(node.id, 1, userId),
+        queryFn: () => getFolderTree(node.id, 1),
+        staleTime: 30_000,
+      });
+    }, 150);
+    prefetchTimeoutsRef.current.set(node.id, timeoutId);
+  };
+
+  const handleTreeNodeMouseEnter = (node: FolderTreeNode) => {
+    hoveredNodeIdsRef.current.add(node.id);
+    scheduleTreePrefetch(node);
+  };
+
+  const handleTreeNodeMouseLeave = (nodeId: string) => {
+    hoveredNodeIdsRef.current.delete(nodeId);
+    cancelTreePrefetch(nodeId);
+  };
+
+  const handleTreeNodeFocus = (node: FolderTreeNode) => {
+    focusedNodeIdsRef.current.add(node.id);
+    setFocusedTreeNode({ folderId: currentFolderId, nodeId: node.id });
+    scheduleTreePrefetch(node);
+  };
+
+  const handleTreeNodeBlur = (nodeId: string) => {
+    focusedNodeIdsRef.current.delete(nodeId);
+    cancelTreePrefetch(nodeId);
+  };
+
+  useEffect(
+    () => () => {
+      prefetchTimeoutsRef.current.forEach((timeoutId) => window.clearTimeout(timeoutId));
+      prefetchTimeoutsRef.current.clear();
+    },
+    [],
+  );
+
   useEffect(() => {
     if (!rootContextMenuOpened) return;
     const closeRootContextMenu = () => setRootContextMenuOpened(false);
@@ -112,8 +175,9 @@ export function LibrarySidebar({
       missingParentIds.map(async (parentId) => {
         try {
           const childNodes = await queryClient.fetchQuery({
-            queryKey: libraryBrowseKeys.tree(parentId, 1),
+            queryKey: libraryBrowseKeys.tree(parentId, 1, userId),
             queryFn: () => getFolderTree(parentId, 1),
+            staleTime: 30_000,
           });
           setAdditionalTreeNodes((current) => {
             const nodeIds = new Set([
@@ -128,7 +192,7 @@ export function LibrarySidebar({
         }
       }),
     );
-  }, [currentPathKey, queryClient, treeQuery.data]);
+  }, [currentPathKey, queryClient, treeQuery.data, userId]);
 
   const loadChildren = async (nodeId: string) => {
     setLoadingParents((current) => new Set(current).add(nodeId));
@@ -139,8 +203,9 @@ export function LibrarySidebar({
     });
     try {
       const childNodes = await queryClient.fetchQuery({
-        queryKey: libraryBrowseKeys.tree(nodeId, 1),
+        queryKey: libraryBrowseKeys.tree(nodeId, 1, userId),
         queryFn: () => getFolderTree(nodeId, 1),
+        staleTime: 30_000,
       });
       setAdditionalTreeNodes((current) => {
         const nodeIds = new Set([
@@ -288,7 +353,10 @@ export function LibrarySidebar({
                   aria-expanded={node.hasChildren ? isExpanded : undefined}
                   aria-selected={currentFolderId === null}
                   onClick={() => onNavigate(null)}
-                  onFocus={() => setFocusedTreeNode({ folderId: currentFolderId, nodeId: node.id })}
+                  onFocus={() => handleTreeNodeFocus(node)}
+                  onMouseEnter={() => handleTreeNodeMouseEnter(node)}
+                  onMouseLeave={() => handleTreeNodeMouseLeave(node.id)}
+                  onBlur={() => handleTreeNodeBlur(node.id)}
                   onKeyDown={(event) => {
                     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
                       event.preventDefault();
@@ -354,7 +422,10 @@ export function LibrarySidebar({
               aria-expanded={node.hasChildren ? isExpanded : undefined}
               aria-selected={currentFolderId === node.id}
               onClick={() => onNavigate(node.id)}
-              onFocus={() => setFocusedTreeNode({ folderId: currentFolderId, nodeId: node.id })}
+              onFocus={() => handleTreeNodeFocus(node)}
+              onMouseEnter={() => handleTreeNodeMouseEnter(node)}
+              onMouseLeave={() => handleTreeNodeMouseLeave(node.id)}
+              onBlur={() => handleTreeNodeBlur(node.id)}
               onKeyDown={(event) => handleTreeItemKeyDown(event, node)}
               ref={(element) => {
                 if (element) treeNodeRefs.current.set(node.id, element);
