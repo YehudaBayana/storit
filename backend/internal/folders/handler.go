@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"backend/internal/auth"
+	"backend/internal/config"
 	"backend/internal/httputil"
 	"backend/internal/storage"
 
@@ -16,12 +17,13 @@ import (
 )
 
 type Handler struct {
-	repo  *Repository
-	store storage.Storage
+	repo   *Repository
+	store  storage.Storage
+	limits config.FolderLimits
 }
 
 func NewHandler(repo *Repository, stores ...storage.Storage) *Handler {
-	handler := &Handler{repo: repo}
+	handler := &Handler{repo: repo, limits: repo.limits}
 	if len(stores) > 0 {
 		handler.store = stores[0]
 	}
@@ -113,8 +115,28 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_name", "invalid folder name or input")
 		return
 	}
+	if errors.Is(err, ErrNameTooLong) {
+		httputil.WriteError(w, http.StatusBadRequest, "name_too_long", "folder name exceeds the configured limit")
+		return
+	}
+	if errors.Is(err, ErrNameConflict) {
+		httputil.WriteError(w, http.StatusConflict, "folder_name_conflict", "folder with this name already exists")
+		return
+	}
+	if errors.Is(err, ErrDepthExceeded) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "folder_depth_exceeded", "folder depth limit exceeded")
+		return
+	}
+	if errors.Is(err, ErrItemsLimitExceeded) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "folder_item_limit_exceeded", "folder item limit exceeded")
+		return
+	}
+	if errors.Is(err, ErrFolderCountExceeded) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "folder_count_limit_exceeded", "folder count limit exceeded")
+		return
+	}
 	if errors.Is(err, ErrConflict) {
-		httputil.WriteError(w, http.StatusConflict, "conflict", "folder with this name already exists")
+		httputil.WriteError(w, http.StatusConflict, "conflict", "folder creation conflict")
 		return
 	}
 	if errors.Is(err, ErrNotFound) {
@@ -154,7 +176,18 @@ func (h *Handler) HandleContents(w http.ResponseWriter, r *http.Request) {
 		folderID = parsed
 	}
 
+	if _, folderErr := h.repo.GetByID(r.Context(), userID, folderID); errors.Is(folderErr, ErrNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "folder_not_found", "folder not found")
+		return
+	} else if folderErr != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to get folder")
+		return
+	}
 	items, err := h.repo.ListContents(r.Context(), userID, folderID)
+	if errors.Is(err, ErrNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "folder_not_found", "folder not found")
+		return
+	}
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to list folder contents")
 		return
@@ -193,6 +226,14 @@ func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_name", "invalid folder name")
 		return
 	}
+	if errors.Is(err, ErrNameTooLong) {
+		httputil.WriteError(w, http.StatusBadRequest, "name_too_long", "folder name exceeds the configured limit")
+		return
+	}
+	if errors.Is(err, ErrNameConflict) {
+		httputil.WriteError(w, http.StatusConflict, "folder_name_conflict", "folder with this name already exists")
+		return
+	}
 	if errors.Is(err, ErrConflict) {
 		httputil.WriteError(w, http.StatusConflict, "version_conflict", "version conflict or duplicate name")
 		return
@@ -225,6 +266,14 @@ func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, ErrConflict) {
 		httputil.WriteError(w, http.StatusConflict, "version_conflict", "version conflict")
+		return
+	}
+	if errors.Is(err, ErrDepthExceeded) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "folder_depth_exceeded", "folder depth limit exceeded")
+		return
+	}
+	if errors.Is(err, ErrItemsLimitExceeded) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "folder_item_limit_exceeded", "folder item limit exceeded")
 		return
 	}
 	if errors.Is(err, ErrInvalidInput) {
@@ -421,8 +470,8 @@ func (h *Handler) HandleBatchMove(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
-	if len(req.Items) == 0 || len(req.Items) > 100 {
-		httputil.WriteError(w, http.StatusBadRequest, "batch_limit_exceeded", "batch size must be between 1 and 100")
+	if len(req.Items) == 0 || len(req.Items) > h.limits.MaxBatchSize {
+		httputil.WriteError(w, http.StatusBadRequest, "batch_limit_exceeded", "batch size exceeds the configured limit")
 		return
 	}
 	targetFolderID := req.TargetParentID
@@ -452,8 +501,8 @@ func (h *Handler) HandleBatchTrash(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
-	if len(req.Items) == 0 || len(req.Items) > 100 {
-		httputil.WriteError(w, http.StatusBadRequest, "batch_limit_exceeded", "batch size must be between 1 and 100")
+	if len(req.Items) == 0 || len(req.Items) > h.limits.MaxBatchSize {
+		httputil.WriteError(w, http.StatusBadRequest, "batch_limit_exceeded", "batch size exceeds the configured limit")
 		return
 	}
 	if err := h.repo.BatchTrash(r.Context(), userID, req.Items); err != nil {
@@ -483,18 +532,33 @@ func (h *Handler) HandleTree(w http.ResponseWriter, r *http.Request) {
 		}
 		rootID = parsed
 	}
-	depth := 2
+	depth := config.DefaultFolderTreeDepth
 	if value := r.URL.Query().Get("depth"); value != "" {
-		if parsed, err := strconv.Atoi(value); err == nil {
-			depth = parsed
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < config.MinimumFolderTreeDepth || parsed > h.limits.MaxDepth {
+			httputil.WriteError(w, http.StatusBadRequest, "invalid_depth", "tree depth is outside the configured limit")
+			return
 		}
+		depth = parsed
+	} else if depth > h.limits.MaxDepth {
+		depth = h.limits.MaxDepth
+	}
+	if _, err := h.repo.GetByID(r.Context(), userID, rootID); errors.Is(err, ErrNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "folder_not_found", "folder not found")
+		return
+	} else if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to find tree root")
+		return
 	}
 	nodes, err := h.repo.ListTree(r.Context(), userID, rootID, depth)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to list folder tree")
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, nodes)
+	httputil.WriteJSON(w, http.StatusOK, APIResponse[[]TreeNode]{
+		Data: nodes,
+		Meta: ResponseMeta{RequestID: uuid.NewString()},
+	})
 }
 
 func (h *Handler) HandleSearch(w http.ResponseWriter, r *http.Request) {
@@ -549,17 +613,115 @@ func (h *Handler) HandleFolder(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to get folder")
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, folder)
+	httputil.WriteJSON(w, http.StatusOK, APIResponse[FolderMetadata]{
+		Data: FolderMetadata{Folder: folder, Capabilities: h.capabilities()},
+		Meta: ResponseMeta{RequestID: uuid.NewString()},
+	})
 }
 
 func (h *Handler) HandleCapabilities(w http.ResponseWriter, r *http.Request) {
-	httputil.WriteJSON(w, http.StatusOK, Capabilities{
-		MaxNameLength:        255,
-		MaxDepth:             20,
-		MaxItemsPerFolder:    10000,
-		MaxFoldersPerUser:    5000,
-		MaxBatchSize:         100,
-		MaxSelectionForBatch: 100,
-		TrashRetentionDays:   30,
+	httputil.WriteJSON(w, http.StatusOK, APIResponse[Capabilities]{
+		Data: h.capabilities(),
+		Meta: ResponseMeta{RequestID: uuid.NewString()},
 	})
+}
+
+func (h *Handler) HandleLibraryContents(responseWriter http.ResponseWriter, request *http.Request) {
+	userID, ok := auth.UserIDFrom(request.Context())
+	if !ok {
+		httputil.WriteError(responseWriter, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		return
+	}
+	folderID, ok := h.libraryFolderID(responseWriter, request, userID)
+	if !ok {
+		return
+	}
+	options, err := parseContentsOptions(request.URL.Query(), h.limits)
+	if err != nil {
+		httputil.WriteError(responseWriter, http.StatusBadRequest, "invalid_request", "invalid contents query")
+		return
+	}
+	items, err := h.repo.ListContents(request.Context(), userID, folderID)
+	if errors.Is(err, ErrNotFound) {
+		httputil.WriteError(responseWriter, http.StatusNotFound, "folder_not_found", "folder not found")
+		return
+	}
+	if err != nil {
+		httputil.WriteError(responseWriter, http.StatusInternalServerError, "internal_error", "failed to list folder contents")
+		return
+	}
+	total := len(items)
+	page, nextCursor, err := paginateContents(items, options)
+	if err != nil {
+		httputil.WriteError(responseWriter, http.StatusBadRequest, "invalid_request", "invalid contents cursor")
+		return
+	}
+	httputil.WriteJSON(responseWriter, http.StatusOK, ContentsPage{
+		Data: page,
+		Meta: ContentsMeta{RequestID: uuid.NewString(), NextCursor: nextCursor, Total: total},
+	})
+}
+
+func (h *Handler) HandleFolderPath(responseWriter http.ResponseWriter, request *http.Request) {
+	userID, ok := auth.UserIDFrom(request.Context())
+	if !ok {
+		httputil.WriteError(responseWriter, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		return
+	}
+	folderID, ok := h.libraryFolderID(responseWriter, request, userID)
+	if !ok {
+		return
+	}
+	path, err := h.repo.ListPath(request.Context(), userID, folderID)
+	if errors.Is(err, ErrNotFound) {
+		httputil.WriteError(responseWriter, http.StatusNotFound, "folder_not_found", "folder not found")
+		return
+	}
+	if err != nil {
+		httputil.WriteError(responseWriter, http.StatusInternalServerError, "internal_error", "failed to get folder path")
+		return
+	}
+	httputil.WriteJSON(responseWriter, http.StatusOK, APIResponse[FolderPath]{
+		Data: FolderPath{Folders: path},
+		Meta: ResponseMeta{RequestID: uuid.NewString()},
+	})
+}
+
+func (h *Handler) libraryFolderID(responseWriter http.ResponseWriter, request *http.Request, userID uuid.UUID) (uuid.UUID, bool) {
+	value := request.PathValue("id")
+	if value == "" || value == "root" {
+		root, err := h.repo.GetOrCreateRoot(request.Context(), userID)
+		if err != nil {
+			httputil.WriteError(responseWriter, http.StatusInternalServerError, "internal_error", "failed to get root folder")
+			return uuid.Nil, false
+		}
+		return root.ID, true
+	}
+	folderID, err := uuid.Parse(value)
+	if err != nil {
+		httputil.WriteError(responseWriter, http.StatusNotFound, "folder_not_found", "folder not found")
+		return uuid.Nil, false
+	}
+	if _, err := h.repo.GetByID(request.Context(), userID, folderID); errors.Is(err, ErrNotFound) {
+		httputil.WriteError(responseWriter, http.StatusNotFound, "folder_not_found", "folder not found")
+		return uuid.Nil, false
+	} else if err != nil {
+		httputil.WriteError(responseWriter, http.StatusInternalServerError, "internal_error", "failed to get folder")
+		return uuid.Nil, false
+	}
+	return folderID, true
+}
+
+func (h *Handler) capabilities() Capabilities {
+	return Capabilities{
+		MaxNameLength:        h.limits.MaxNameLength,
+		MaxDepth:             h.limits.MaxDepth,
+		MaxItemsPerFolder:    h.limits.MaxItemsPerFolder,
+		MaxFoldersPerUser:    h.limits.MaxFoldersPerUser,
+		MaxBatchSize:         h.limits.MaxBatchSize,
+		MaxSelectionForBatch: h.limits.MaxSelectionForBatch,
+		TrashRetentionDays:   h.limits.TrashRetentionDays,
+		DefaultPageSize:      h.limits.ContentsPageSize,
+		MaxPageSize:          h.limits.MaxContentsPageSize,
+	}
 }

@@ -74,6 +74,37 @@ type Capabilities struct {
 	MaxBatchSize         int `json:"maxBatchSize"`
 	MaxSelectionForBatch int `json:"maxSelectionForBatch"`
 	TrashRetentionDays   int `json:"trashRetentionDays"`
+	DefaultPageSize      int `json:"defaultPageSize"`
+	MaxPageSize          int `json:"maxPageSize"`
+}
+
+type ContentsPage struct {
+	Data []LibraryItem `json:"data"`
+	Meta ContentsMeta  `json:"meta"`
+}
+
+type ContentsMeta struct {
+	RequestID  string `json:"requestId"`
+	NextCursor string `json:"nextCursor,omitempty"`
+	Total      int    `json:"totalEstimate"`
+}
+
+type APIResponse[T any] struct {
+	Data T            `json:"data"`
+	Meta ResponseMeta `json:"meta"`
+}
+
+type ResponseMeta struct {
+	RequestID string `json:"requestId"`
+}
+
+type FolderPath struct {
+	Folders []Folder `json:"folders"`
+}
+
+type FolderMetadata struct {
+	Folder       Folder       `json:"folder"`
+	Capabilities Capabilities `json:"capabilities"`
 }
 
 type RestoreItemRequest struct {

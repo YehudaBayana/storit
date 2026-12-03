@@ -13,6 +13,7 @@ type Config struct {
 	Port              string
 	DatabaseURL       string
 	MaxUploadBytes    int64
+	FolderLimits      FolderLimits
 	Env               string
 	SentryDSN         string
 	R2AccountID       string
@@ -24,6 +25,32 @@ type Config struct {
 	PlaybackURLTTL    time.Duration
 	CommitHash        string
 	CommitDate        string
+}
+
+type FolderLimits struct {
+	MaxNameLength        int
+	MaxDepth             int
+	MaxItemsPerFolder    int
+	MaxFoldersPerUser    int
+	MaxBatchSize         int
+	MaxSelectionForBatch int
+	TrashRetentionDays   int
+	ContentsPageSize     int
+	MaxContentsPageSize  int
+}
+
+func DefaultFolderLimits() FolderLimits {
+	return FolderLimits{
+		MaxNameLength:        DefaultFolderMaxNameLength,
+		MaxDepth:             DefaultFolderMaxDepth,
+		MaxItemsPerFolder:    DefaultFolderMaxItemsPerFolder,
+		MaxFoldersPerUser:    DefaultFolderMaxFoldersPerUser,
+		MaxBatchSize:         DefaultFolderMaxBatchSize,
+		MaxSelectionForBatch: DefaultFolderMaxSelectionForBatch,
+		TrashRetentionDays:   DefaultFolderTrashRetentionDays,
+		ContentsPageSize:     DefaultFolderContentsPageSize,
+		MaxContentsPageSize:  MaxFolderContentsPageSize,
+	}
 }
 
 // Load reads configuration from environment variables, applying sensible defaults
@@ -76,6 +103,7 @@ func Load() Config {
 		Port:              port,
 		DatabaseURL:       dbURL,
 		MaxUploadBytes:    maxUploadBytes,
+		FolderLimits:      folderLimitsFromEnv(),
 		Env:               os.Getenv("ENV"),
 		SentryDSN:         os.Getenv("SENTRY_DSN"),
 		R2AccountID:       os.Getenv("R2_ACCOUNT_ID"),
@@ -88,6 +116,60 @@ func Load() Config {
 		CommitHash:        commitHash,
 		CommitDate:        commitDate,
 	}
+}
+
+func folderLimitsFromEnv() FolderLimits {
+	limits := FolderLimits{
+		MaxNameLength:        positiveIntFromEnv("FOLDER_MAX_NAME_LENGTH", DefaultFolderMaxNameLength),
+		MaxDepth:             positiveIntFromEnv("FOLDER_MAX_DEPTH", DefaultFolderMaxDepth),
+		MaxItemsPerFolder:    positiveIntFromEnv("FOLDER_MAX_ITEMS_PER_FOLDER", DefaultFolderMaxItemsPerFolder),
+		MaxFoldersPerUser:    positiveIntFromEnv("FOLDER_MAX_FOLDERS_PER_USER", DefaultFolderMaxFoldersPerUser),
+		MaxBatchSize:         positiveIntFromEnv("FOLDER_MAX_BATCH_SIZE", DefaultFolderMaxBatchSize),
+		MaxSelectionForBatch: positiveIntFromEnv("FOLDER_MAX_SELECTION_FOR_BATCH", DefaultFolderMaxSelectionForBatch),
+		TrashRetentionDays:   positiveIntFromEnv("FOLDER_TRASH_RETENTION_DAYS", DefaultFolderTrashRetentionDays),
+		ContentsPageSize:     positiveIntFromEnv("FOLDER_CONTENTS_PAGE_SIZE", DefaultFolderContentsPageSize),
+		MaxContentsPageSize:  positiveIntFromEnv("FOLDER_MAX_CONTENTS_PAGE_SIZE", MaxFolderContentsPageSize),
+	}
+	if limits.MaxNameLength > DefaultFolderMaxNameLength {
+		limits.MaxNameLength = DefaultFolderMaxNameLength
+	}
+	if limits.MaxDepth > DefaultFolderMaxDepth {
+		limits.MaxDepth = DefaultFolderMaxDepth
+	}
+	if limits.MaxItemsPerFolder > DefaultFolderMaxItemsPerFolder {
+		limits.MaxItemsPerFolder = DefaultFolderMaxItemsPerFolder
+	}
+	if limits.MaxFoldersPerUser > DefaultFolderMaxFoldersPerUser {
+		limits.MaxFoldersPerUser = DefaultFolderMaxFoldersPerUser
+	}
+	if limits.MaxBatchSize > DefaultFolderMaxBatchSize {
+		limits.MaxBatchSize = DefaultFolderMaxBatchSize
+	}
+	if limits.MaxSelectionForBatch > DefaultFolderMaxSelectionForBatch {
+		limits.MaxSelectionForBatch = DefaultFolderMaxSelectionForBatch
+	}
+	if limits.MaxSelectionForBatch > limits.MaxBatchSize {
+		limits.MaxSelectionForBatch = limits.MaxBatchSize
+	}
+	if limits.MaxContentsPageSize > MaxFolderContentsPageSize {
+		limits.MaxContentsPageSize = MaxFolderContentsPageSize
+	}
+	if limits.ContentsPageSize > limits.MaxContentsPageSize {
+		limits.ContentsPageSize = limits.MaxContentsPageSize
+	}
+	return limits
+}
+
+func positiveIntFromEnv(name string, fallback int) int {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
 }
 
 // durationFromEnv falls back to the default for missing or invalid values.

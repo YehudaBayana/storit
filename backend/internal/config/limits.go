@@ -6,9 +6,10 @@ import "time"
 // Change a value here instead of hardcoding a number elsewhere.
 
 const (
-	KiB int64 = 1024
-	MiB       = 1024 * KiB
-	GiB       = 1024 * MiB
+	KiB         int64 = 1024
+	MiB               = 1024 * KiB
+	GiB               = 1024 * MiB
+	HoursPerDay       = 24
 )
 
 // Uploads.
@@ -49,6 +50,23 @@ const (
 	DefaultVideoListLimit = 50
 	MaxVideoListLimit     = 200
 	DefaultLikedListLimit = 10
+)
+
+// Folder library.
+const (
+	DefaultFolderMaxNameLength        = 255
+	DefaultFolderMaxDepth             = 20
+	MinimumFolderTreeDepth            = 1
+	DefaultFolderTreeDepth            = 2
+	DefaultFolderMaxItemsPerFolder    = 10000
+	DefaultFolderMaxFoldersPerUser    = 5000
+	DefaultFolderMaxBatchSize         = 100
+	DefaultFolderMaxSelectionForBatch = 100
+	FirstFolderConflictSuffix         = 2
+	DefaultFolderTrashRetentionDays   = 30
+	MinimumFolderContentsPageSize     = 1
+	DefaultFolderContentsPageSize     = 200
+	MaxFolderContentsPageSize         = 500
 )
 
 // Auth.

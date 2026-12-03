@@ -56,7 +56,7 @@ func newHTTPHandler(db *pgxpool.Pool, cfg config.Config) (http.Handler, *videos.
 	likedRepo := liked.NewRepository(db, videoService)
 	likedH := liked.NewHandler(likedRepo)
 
-	foldersRepo := folders.NewRepository(db)
+	foldersRepo := folders.NewRepository(db, cfg.FolderLimits)
 	foldersH := folders.NewHandler(foldersRepo, videoStore)
 
 	// Create a new ServeMux (Go 1.22+ supports HTTP methods in path patterns)
@@ -103,6 +103,8 @@ func newHTTPHandler(db *pgxpool.Pool, cfg config.Config) (http.Handler, *videos.
 	mux.Handle("GET /api/library/tree", protected(foldersH.HandleTree))
 	mux.Handle("GET /api/library/search", protected(foldersH.HandleSearch))
 	mux.Handle("GET /api/library/folders/{id}", protected(foldersH.HandleFolder))
+	mux.Handle("GET /api/library/folders/{id}/contents", protected(foldersH.HandleLibraryContents))
+	mux.Handle("GET /api/library/folders/{id}/path", protected(foldersH.HandleFolderPath))
 	mux.Handle("POST /api/library/items/batch-move", protected(foldersH.HandleBatchMove))
 	mux.Handle("POST /api/library/items/batch-trash", protected(foldersH.HandleBatchTrash))
 	mux.Handle("POST /api/library/restore", protected(foldersH.HandleRestoreItem))
