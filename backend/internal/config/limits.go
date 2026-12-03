@@ -31,12 +31,17 @@ const SentryFlushTimeout = 2 * time.Second
 
 // Video processing.
 const (
-	ProcessingTimeout    = time.Hour
-	ProcessingQueueSize  = 32
-	ThumbnailWidth       = 640
-	PlaybackMaxHeight    = 1440
-	FFmpegThreads        = 2
-	MaxCommandErrorBytes = 1000
+	ProcessingTimeout        = 2 * time.Hour
+	ProcessingQueueSize      = 32
+	ThumbnailWidth           = 640
+	PlaybackMaxHeight        = 1080
+	PlaybackMaxFPS           = 30
+	PlaybackVideoBitrateKbps = 8000
+	PlaybackMaxRateKbps      = 10000
+	PlaybackBufSizeKbps      = 16000
+	PlaybackAudioBitrateKbps = 128
+	FFmpegThreads            = 2
+	MaxCommandErrorBytes     = 1000
 )
 
 // Pagination.

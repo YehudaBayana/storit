@@ -61,21 +61,44 @@ func parseProbeOutput(output []byte) (probeResult, error) {
 	return probeResult{}, errors.New("no video stream found")
 }
 
-// transcodeForPlayback writes an H.264/AAC MP4 with the moov atom first so playback can start immediately.
+// transcodeForPlayback writes a browser-compatible H.264/AAC MP4 (capped at 1080p / 30fps with
+// bounded bitrate and faststart moov atom) so 4K 60fps iPhone .MOV files stream smoothly.
 func transcodeForPlayback(ctx context.Context, inputPath, outputPath string) error {
 	threads := strconv.Itoa(config.FFmpegThreads)
+	maxHeight := strconv.Itoa(config.PlaybackMaxHeight)
+	maxFPS := strconv.Itoa(config.PlaybackMaxFPS)
+	videoBitrate := fmt.Sprintf("%dk", config.PlaybackVideoBitrateKbps)
+	maxRate := fmt.Sprintf("%dk", config.PlaybackMaxRateKbps)
+	bufSize := fmt.Sprintf("%dk", config.PlaybackBufSizeKbps)
+	audioBitrate := fmt.Sprintf("%dk", config.PlaybackAudioBitrateKbps)
+
+	// Cap height at PlaybackMaxHeight while preserving aspect ratio and even dimensions;
+	// use fps filter to normalize variable/60fps iPhone HDR/HEVC frames cleanly.
+	videoFilter := fmt.Sprintf(
+		"fps=fps=%s:round=near,scale='if(gt(ih,%s),-2,trunc(iw/2)*2)':'if(gt(ih,%s),%s,trunc(ih/2)*2)'",
+		maxFPS,
+		maxHeight,
+		maxHeight,
+		maxHeight,
+	)
+
 	_, err := runCommand(ctx, "ffmpeg",
 		"-hide_banner", "-loglevel", "error", "-nostdin", "-y",
 		"-i", inputPath,
-		// Keep original resolution (even width) and original framerate (up to 60fps)
-		"-vf", "scale=-2:trunc(ih/2)*2",
-		"-r", "60", // Optional: caps at 60fps if input is higher, or let it match input naturally by omitting this
+		"-vf", videoFilter,
 		"-c:v", "libx264",
+		"-profile:v", "high",
+		"-level:v", "4.1",
 		"-threads", threads,
-		"-preset", "veryfast",
-		"-crf", "23", // Lower number (e.g., 20) = higher quality
+		"-preset", "fast",
+		"-b:v", videoBitrate,
+		"-maxrate", maxRate,
+		"-bufsize", bufSize,
+		"-g", "60",
 		"-pix_fmt", "yuv420p",
 		"-c:a", "aac",
+		"-b:a", audioBitrate,
+		"-ar", "48000",
 		"-movflags", "+faststart",
 		"-f", "mp4",
 		outputPath,

@@ -1,14 +1,23 @@
-import { useState, useRef, SyntheticEvent } from "react";
+import { useState, useRef, useEffect, SyntheticEvent } from "react";
 import { usePlaybackUrl } from "../query/useVideos";
 
-const MAX_PLAYBACK_RECOVERIES = 3;
+const MAX_PLAYBACK_RECOVERIES = 2;
+const MIN_RECOVERY_INTERVAL_MS = 3000;
 
 export function useVideoPlaybackRecovery(videoId: string | undefined, isReady: boolean) {
   const [aspectRatio, setAspectRatio] = useState<number>(16 / 9);
   const videoElementRef = useRef<HTMLVideoElement>(null);
   const resumeRef = useRef<{ time: number; paused: boolean } | null>(null);
   const recoveriesRef = useRef(0);
+  const lastRecoveryAtRef = useRef<number>(0);
   const currentTimeRef = useRef<number>(0);
+
+  useEffect(() => {
+    recoveriesRef.current = 0;
+    lastRecoveryAtRef.current = 0;
+    currentTimeRef.current = 0;
+    resumeRef.current = null;
+  }, [videoId]);
 
   const { data: playback, refetch: refetchPlayback } = usePlaybackUrl(
     videoId ?? "",
@@ -20,6 +29,11 @@ export function useVideoPlaybackRecovery(videoId: string | undefined, isReady: b
     if (!element || recoveriesRef.current >= MAX_PLAYBACK_RECOVERIES) {
       return;
     }
+    const now = Date.now();
+    if (now - lastRecoveryAtRef.current < MIN_RECOVERY_INTERVAL_MS) {
+      return;
+    }
+    lastRecoveryAtRef.current = now;
     recoveriesRef.current += 1;
     resumeRef.current = { time: element.currentTime, paused: element.paused };
     void refetchPlayback();
@@ -30,7 +44,6 @@ export function useVideoPlaybackRecovery(videoId: string | undefined, isReady: b
   };
 
   const handleLoadedMetadata = (e: SyntheticEvent<HTMLVideoElement>) => {
-    recoveriesRef.current = 0;
     const element = videoElementRef.current;
     const videoTarget = e.currentTarget;
     if (videoTarget.videoWidth && videoTarget.videoHeight) {
