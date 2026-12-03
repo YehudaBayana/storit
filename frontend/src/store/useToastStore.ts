@@ -2,6 +2,8 @@ import { create } from "zustand";
 
 export type ToastVariant = "success" | "error" | "warning" | "info";
 
+export const toastDurationMs = 10_000;
+
 export interface ToastAction {
   label: string;
   onClick: () => void;

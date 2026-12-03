@@ -1,4 +1,5 @@
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
+import type { FolderTreeNode } from "../api/libraryBrowse";
 
 export type LibrarySortOption =
   | "name-asc"
@@ -11,6 +12,60 @@ export type LibrarySortOption =
   | "size-smallest";
 
 export type LibraryViewMode = "grid" | "list";
+
+export function getVisibleFolderTreeNodes(nodes: FolderTreeNode[], expandedIds: Set<string>) {
+  const childrenByParentId = new Map<string, FolderTreeNode[]>();
+  for (const node of nodes) {
+    if (!node.parentId) continue;
+    const children = childrenByParentId.get(node.parentId) ?? [];
+    children.push(node);
+    childrenByParentId.set(node.parentId, children);
+  }
+
+  const visibleNodes: FolderTreeNode[] = [];
+  const visitedIds = new Set<string>();
+  const appendVisibleChildren = (parentId: string) => {
+    for (const child of childrenByParentId.get(parentId) ?? []) {
+      if (visitedIds.has(child.id)) continue;
+      visitedIds.add(child.id);
+      visibleNodes.push(child);
+      if (expandedIds.has(child.id)) appendVisibleChildren(child.id);
+    }
+  };
+  for (const rootNode of nodes.filter((node) => node.parentId === null)) {
+    if (visitedIds.has(rootNode.id)) continue;
+    visitedIds.add(rootNode.id);
+    visibleNodes.push(rootNode);
+    if (expandedIds.has(rootNode.id)) appendVisibleChildren(rootNode.id);
+  }
+  return visibleNodes;
+}
+
+export function getFolderTreePath(nodes: FolderTreeNode[], folderId: string) {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const path: string[] = [];
+  const visitedIds = new Set<string>();
+  let node = nodesById.get(folderId);
+
+  while (node && !visitedIds.has(node.id)) {
+    visitedIds.add(node.id);
+    path.push(node.name);
+    node = node.parentId ? nodesById.get(node.parentId) : undefined;
+  }
+
+  return path.reverse().join(" / ");
+}
+
+export function getFolderTreeKeyboardTarget(
+  visibleFolderIds: string[],
+  currentFolderId: string,
+  key: "ArrowUp" | "ArrowDown",
+) {
+  const currentIndex = visibleFolderIds.indexOf(currentFolderId);
+  if (currentIndex === -1) return null;
+  const nextIndex = key === "ArrowUp" ? currentIndex - 1 : currentIndex + 1;
+  return visibleFolderIds[nextIndex] ?? null;
+}
 
 export function validateFolderName(name: string, maximumLength = 255): string | null {
   const trimmedName = name.trim();

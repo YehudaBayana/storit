@@ -1,9 +1,12 @@
 import {
   filterAndSortLibraryItems,
+  getFolderTreeKeyboardTarget,
+  getFolderTreePath,
   getMoveFolderOptions,
+  getVisibleFolderTreeNodes,
   validateFolderName,
 } from "./libraryBrowse";
-import type { LibraryBrowseItem } from "../api/libraryBrowse";
+import type { FolderTreeNode, LibraryBrowseItem } from "../api/libraryBrowse";
 
 const items: LibraryBrowseItem[] = [
   {
@@ -68,6 +71,49 @@ describe("filterAndSortLibraryItems", () => {
     expect(filterAndSortLibraryItems(items, "", "name-desc", false).map((item) => item.id)).toEqual(
       ["media", "folder"],
     );
+  });
+});
+
+describe("folder tree navigation helpers", () => {
+  const nodes: FolderTreeNode[] = [
+    { id: "root", name: "My Library", parentId: null, depth: 0, childCount: 1, hasChildren: true },
+    {
+      id: "parent",
+      name: "Projects",
+      parentId: "root",
+      depth: 1,
+      childCount: 1,
+      hasChildren: true,
+    },
+    {
+      id: "child",
+      name: "Archive",
+      parentId: "parent",
+      depth: 2,
+      childCount: 0,
+      hasChildren: false,
+    },
+  ];
+
+  it("shows only descendants of expanded tree nodes", () => {
+    expect(getVisibleFolderTreeNodes(nodes, new Set(["root"])).map((node) => node.id)).toEqual([
+      "root",
+      "parent",
+    ]);
+    expect(
+      getVisibleFolderTreeNodes(nodes, new Set(["root", "parent"])).map((node) => node.id),
+    ).toEqual(["root", "parent", "child"]);
+  });
+
+  it("builds full paths and moves keyboard focus through visible nodes", () => {
+    const visibleIds = getVisibleFolderTreeNodes(nodes, new Set(["root", "parent"])).map(
+      (node) => node.id,
+    );
+
+    expect(getFolderTreePath(nodes, "child")).toBe("My Library / Projects / Archive");
+    expect(getFolderTreeKeyboardTarget(visibleIds, "parent", "ArrowDown")).toBe("child");
+    expect(getFolderTreeKeyboardTarget(visibleIds, "parent", "ArrowUp")).toBe("root");
+    expect(getFolderTreeKeyboardTarget(visibleIds, "child", "ArrowDown")).toBeNull();
   });
 });
 

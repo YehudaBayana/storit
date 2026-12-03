@@ -4,6 +4,7 @@ import "./globals.css";
 import React from "react";
 import { ColorSchemeScript, mantineHtmlProps, MantineProvider } from "@mantine/core";
 import QueryProvider from "@/providers/QueryProvider";
+import { ToastViewport } from "@/components/ToastViewport";
 import { theme } from "../../theme";
 
 export const metadata = {
@@ -24,7 +25,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <QueryProvider>
-          <MantineProvider theme={theme}>{children}</MantineProvider>
+          <MantineProvider theme={theme}>
+            <ToastViewport />
+            {children}
+          </MantineProvider>
         </QueryProvider>
       </body>
     </html>

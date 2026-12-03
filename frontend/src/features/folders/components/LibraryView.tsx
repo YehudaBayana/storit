@@ -22,7 +22,7 @@ import { FiChevronRight, FiFolderPlus, FiGrid, FiList, FiMenu, FiRefreshCw } fro
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { ApiError } from "@/core/http/ApiError";
 import { useGetCurrentUser } from "@/features/auth/query/useAuth";
-import { useToastStore } from "@/store/useToastStore";
+import { toastDurationMs, useToastStore } from "@/store/useToastStore";
 import { LibrarySidebar } from "./LibrarySidebar";
 import { LibraryItemCard } from "./LibraryItemCard";
 import {
@@ -35,9 +35,9 @@ import {
   useRenameLibraryFolder,
 } from "../query/useLibraryBrowse";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
+import { LibraryMoveDestinationTree } from "./LibraryMoveDestinationTree";
 import {
   filterAndSortLibraryItems,
-  getMoveFolderOptions,
   getServerSort,
   validateFolderName,
   type LibrarySortOption,
@@ -57,6 +57,13 @@ interface LibraryPreferences {
 type FolderEditorState =
   | { kind: "create"; error: string | null; idempotencyKey: string }
   | { kind: "rename"; item: LibraryBrowseItem; error: string | null };
+
+interface MoveUndoEntry {
+  item: LibraryBrowseItem;
+  originalParentId: string | null;
+  versionAfterMove: number;
+  expiresAt: number;
+}
 
 const defaultPreferences: LibraryPreferences = {
   viewMode: "grid",
@@ -138,11 +145,13 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const [moveIdempotencyKey, setMoveIdempotencyKey] = useState("");
   const [destinationFolderName, setDestinationFolderName] = useState("Untitled Folder");
   const [showDestinationFolderEditor, setShowDestinationFolderEditor] = useState(false);
+  const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
+  const undoStack = useRef<MoveUndoEntry[]>([]);
   const resizeStart = useRef<{ pointerX: number; width: number } | null>(null);
   const restoredInitialFolder = useRef(false);
   const serverSort = getServerSort(preferences.sortOption);
   const pathQuery = useLibraryFolderPath(folderId);
-  const moveTreeQuery = useLibraryFolderTree(undefined, 20, moveItem !== null);
+  const moveTreeQuery = useLibraryFolderTree(undefined, 2, moveItem !== null);
   const capabilitiesQuery = useLibraryCapabilities();
   const contentsQuery = useLibraryContents(
     folderId ?? "root",
@@ -177,7 +186,8 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       const eventTarget = event.target;
       const isEditingText =
         eventTarget instanceof HTMLElement &&
-        (eventTarget.isContentEditable || eventTarget.matches("input, textarea, [role='textbox']"));
+        (eventTarget.isContentEditable ||
+          eventTarget.matches("input, textarea, select, [role='textbox']"));
       if (
         isEditingText ||
         !(event.metaKey || event.ctrlKey) ||
@@ -222,18 +232,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   }, [isResizingSidebar]);
 
   const currentPath = useMemo(() => pathQuery.data ?? [], [pathQuery.data]);
-  const moveOptions = useMemo(
-    () =>
-      getMoveFolderOptions(
-        moveTreeQuery.data ?? [],
-        moveItem?.id ?? "",
-        moveItem?.folder_id ?? null,
-        moveItem?.item_type === "folder" ? "folder" : "media",
-        capabilitiesQuery.data?.maxDepth,
-        capabilitiesQuery.data?.maxItemsPerFolder,
-      ),
-    [capabilitiesQuery.data, moveItem, moveTreeQuery.data],
-  );
   const breadcrumbs = currentPath.length
     ? [
         { id: null, name: currentPath[0].name },
@@ -271,9 +269,10 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       updated_at: now,
     };
   }, [currentPath, folderEditor, mutationName]);
-  const visibleItemsWithPendingFolder = pendingFolder
-    ? [pendingFolder, ...visibleItems]
-    : visibleItems;
+  const visibleItemsWithPendingFolder = useMemo(
+    () => (pendingFolder ? [pendingFolder, ...visibleItems] : visibleItems),
+    [pendingFolder, visibleItems],
+  );
   const totalItems = contentsQuery.data?.pages[0]?.meta.totalEstimate ?? 0;
   const isNotFoundState = isNotFound(pathQuery.error) || isNotFound(contentsQuery.error);
 
@@ -408,6 +407,58 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     );
   };
 
+  const openMoveDialog = useCallback((item: LibraryBrowseItem) => {
+    setTargetParentId(null);
+    setMoveIdempotencyKey(window.crypto.randomUUID());
+    setShowDestinationFolderEditor(false);
+    setMoveItem(item);
+  }, []);
+
+  const undoMove = useCallback(
+    async (entry: MoveUndoEntry) => {
+      const currentUndoStack = undoStack.current;
+      const entryIndex = currentUndoStack.indexOf(entry);
+      if (entryIndex < 0) {
+        showErrorToast("This move can no longer be undone.");
+        return;
+      }
+      if (entryIndex !== currentUndoStack.length - 1) {
+        showErrorToast("Undo newer moves first.");
+        return;
+      }
+      currentUndoStack.pop();
+      if (Date.now() > entry.expiresAt) {
+        showErrorToast("The move undo window has expired.");
+        return;
+      }
+      if (!entry.originalParentId) {
+        showErrorToast("The original folder is unavailable; couldn't undo the move.");
+        return;
+      }
+      try {
+        await moveLibraryItemMutation.mutateAsync({
+          item: {
+            id: entry.item.id,
+            item_type: entry.item.item_type,
+            version: entry.versionAfterMove,
+          },
+          targetParentId: entry.originalParentId,
+          idempotencyKey: window.crypto.randomUUID(),
+        });
+        showSuccessToast(`Moved "${entry.item.name}" back`);
+      } catch (error) {
+        const message =
+          error instanceof ApiError && error.status === 404
+            ? "The original folder no longer exists; couldn't undo the move."
+            : error instanceof Error
+              ? error.message
+              : "Couldn't undo the move. The item may have changed.";
+        showErrorToast(message);
+      }
+    },
+    [moveLibraryItemMutation, showErrorToast, showSuccessToast],
+  );
+
   const submitMoveItem = (event: FormEvent) => {
     event.preventDefault();
     if (!moveItem || !targetParentId) return;
@@ -415,6 +466,13 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       { item: moveItem, targetParentId, idempotencyKey: moveIdempotencyKey },
       {
         onSuccess: (movedItem) => {
+          const undoEntry: MoveUndoEntry = {
+            item: moveItem,
+            originalParentId: moveItem.folder_id ?? null,
+            versionAfterMove: movedItem?.version ?? moveItem.version + 1,
+            expiresAt: Date.now() + toastDurationMs,
+          };
+          undoStack.current = [...undoStack.current, undoEntry].slice(-20);
           setMoveItem(null);
           setTargetParentId(null);
           setMoveIdempotencyKey("");
@@ -422,6 +480,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
             movedItem && movedItem.name !== moveItem.name
               ? `Moved and renamed to ${movedItem.name}`
               : "Item moved",
+            { label: "Undo", onClick: () => void undoMove(undoEntry) },
           );
         },
         onError: (error) => showErrorToast(error.message || "Couldn't move item."),
@@ -458,6 +517,43 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       },
     );
   };
+
+  useEffect(() => {
+    const handleMoveAndUndoShortcuts = (event: KeyboardEvent) => {
+      const eventTarget = event.target;
+      const isEditingText =
+        eventTarget instanceof HTMLElement &&
+        (eventTarget.isContentEditable ||
+          eventTarget.matches("input, textarea, select, [role='textbox']"));
+      if (isEditingText || !(event.metaKey || event.ctrlKey)) return;
+
+      const key = event.key.toLocaleLowerCase();
+      if (event.shiftKey && key === "m" && !moveItem && !folderEditor) {
+        const focusedItem = visibleItemsWithPendingFolder.find(
+          (item) => item.id === focusedItemId && item.id !== "__creating_folder__",
+        );
+        if (!focusedItem) return;
+        event.preventDefault();
+        openMoveDialog(focusedItem);
+        return;
+      }
+      if (!event.shiftKey && key === "z") {
+        const latestUndo = undoStack.current.at(-1);
+        if (!latestUndo) return;
+        event.preventDefault();
+        void undoMove(latestUndo);
+      }
+    };
+    window.addEventListener("keydown", handleMoveAndUndoShortcuts);
+    return () => window.removeEventListener("keydown", handleMoveAndUndoShortcuts);
+  }, [
+    focusedItemId,
+    folderEditor,
+    moveItem,
+    openMoveDialog,
+    undoMove,
+    visibleItemsWithPendingFolder,
+  ]);
 
   const notFound = isNotFoundState;
   const isLoadingContent = pathQuery.isLoading || contentsQuery.isLoading;
@@ -673,7 +769,12 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                   folderEditor?.kind === "rename" && folderEditor.item.id === item.id;
                 const isEditingItem = isPendingFolder || isRenamingItem;
                 return (
-                  <Box role="listitem" key={item.id}>
+                  <Box
+                    role="listitem"
+                    key={item.id}
+                    data-library-item-id={item.id}
+                    onFocusCapture={() => setFocusedItemId(item.id)}
+                  >
                     <LibraryItemCard
                       item={item}
                       viewMode="grid"
@@ -696,12 +797,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                         setMutationName(item.name);
                         setFolderEditor({ kind: "rename", item, error: null });
                       }}
-                      onMove={() => {
-                        setTargetParentId(null);
-                        setMoveIdempotencyKey(window.crypto.randomUUID());
-                        setShowDestinationFolderEditor(false);
-                        setMoveItem(item);
-                      }}
+                      onMove={() => openMoveDialog(item)}
                     />
                   </Box>
                 );
@@ -729,36 +825,37 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                   folderEditor?.kind === "rename" && folderEditor.item.id === item.id;
                 const isEditingItem = isPendingFolder || isRenamingItem;
                 return (
-                  <LibraryItemCard
+                  <Box
+                    role="listitem"
                     key={item.id}
-                    item={item}
-                    viewMode="list"
-                    isEditingFolder={isEditingItem}
-                    editValue={mutationName}
-                    maxNameLength={capabilitiesQuery.data?.maxNameLength ?? 255}
-                    editError={isEditingItem ? (folderEditor?.error ?? null) : null}
-                    isEditPending={
-                      isPendingFolder
-                        ? createFolderMutation.isPending
-                        : isRenamingItem && renameFolderMutation.isPending
-                    }
-                    onEditValueChange={updateFolderName}
-                    onEditSubmit={isPendingFolder ? submitCreateFolder : submitRenameFolder}
-                    onEditCancel={cancelFolderEditor}
-                    onOpen={() => {
-                      if (!isPendingFolder) openItem(item);
-                    }}
-                    onRename={() => {
-                      setMutationName(item.name);
-                      setFolderEditor({ kind: "rename", item, error: null });
-                    }}
-                    onMove={() => {
-                      setTargetParentId(null);
-                      setMoveIdempotencyKey(window.crypto.randomUUID());
-                      setShowDestinationFolderEditor(false);
-                      setMoveItem(item);
-                    }}
-                  />
+                    data-library-item-id={item.id}
+                    onFocusCapture={() => setFocusedItemId(item.id)}
+                  >
+                    <LibraryItemCard
+                      item={item}
+                      viewMode="list"
+                      isEditingFolder={isEditingItem}
+                      editValue={mutationName}
+                      maxNameLength={capabilitiesQuery.data?.maxNameLength ?? 255}
+                      editError={isEditingItem ? (folderEditor?.error ?? null) : null}
+                      isEditPending={
+                        isPendingFolder
+                          ? createFolderMutation.isPending
+                          : isRenamingItem && renameFolderMutation.isPending
+                      }
+                      onEditValueChange={updateFolderName}
+                      onEditSubmit={isPendingFolder ? submitCreateFolder : submitRenameFolder}
+                      onEditCancel={cancelFolderEditor}
+                      onOpen={() => {
+                        if (!isPendingFolder) openItem(item);
+                      }}
+                      onRename={() => {
+                        setMutationName(item.name);
+                        setFolderEditor({ kind: "rename", item, error: null });
+                      }}
+                      onMove={() => openMoveDialog(item)}
+                    />
+                  </Box>
                 );
               })}
             </Stack>
@@ -808,23 +905,21 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                   Retry
                 </Button>
               </Group>
+            ) : moveTreeQuery.isLoading || capabilitiesQuery.isLoading ? (
+              <Skeleton h={240} />
             ) : (
-              <Select
-                label="Destination folder"
-                placeholder={
-                  moveTreeQuery.isLoading || capabilitiesQuery.isLoading
-                    ? "Loading folders..."
-                    : "Choose a folder"
-                }
-                data={moveOptions}
-                value={targetParentId}
-                onChange={(value) => {
-                  setTargetParentId(value);
+              <LibraryMoveDestinationTree
+                nodes={moveTreeQuery.data ?? []}
+                itemId={moveItem?.id ?? ""}
+                currentParentId={moveItem?.folder_id ?? null}
+                itemType={moveItem?.item_type === "folder" ? "folder" : "media"}
+                selectedFolderId={targetParentId}
+                maximumDepth={capabilitiesQuery.data?.maxDepth}
+                maximumItemsPerFolder={capabilitiesQuery.data?.maxItemsPerFolder}
+                onSelect={(selectedFolderId) => {
+                  setTargetParentId(selectedFolderId);
                   setMoveIdempotencyKey(window.crypto.randomUUID());
                 }}
-                searchable
-                nothingFoundMessage="No folders available"
-                disabled={moveTreeQuery.isLoading || capabilitiesQuery.isLoading}
               />
             )}
             {showDestinationFolderEditor ? (
