@@ -29,8 +29,18 @@ func NewRepository(db *pgxpool.Pool) *DatabaseRepository {
 
 func (repository *DatabaseRepository) Create(ctx context.Context, newVideo NewVideo) (Video, error) {
 	row := repository.db.QueryRow(ctx, `
-		INSERT INTO video (id, owner_id, title, notes, status, original_name, original_key, mime_type, size_bytes, upload_id, upload_expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), $11)
+		INSERT INTO video (
+			id, owner_id, title, notes, status, original_name, original_key,
+			mime_type, size_bytes, upload_id, upload_expires_at, folder_id
+		)
+		SELECT
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''),
+			$11,
+			(
+				SELECT id FROM folders
+				WHERE owner_id = $2 AND is_root = true AND trashed_at IS NULL
+				LIMIT 1
+			)
 		RETURNING `+videoColumns,
 		newVideo.ID, newVideo.OwnerID, newVideo.Title, newVideo.Notes, newVideo.Status,
 		newVideo.OriginalName, newVideo.OriginalKey, newVideo.MimeType, newVideo.SizeBytes,

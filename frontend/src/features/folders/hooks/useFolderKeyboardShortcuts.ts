@@ -15,6 +15,8 @@ interface UseFolderKeyboardShortcutsProps {
     target_folder_id: string | null;
     version?: number;
   }) => void;
+  onTrashSelected?: () => void;
+  onRenameSelected?: () => void;
 }
 
 export function useFolderKeyboardShortcuts({
@@ -26,13 +28,15 @@ export function useFolderKeyboardShortcuts({
   onCancelRename,
   setCutIDs,
   onMoveItem,
+  onTrashSelected,
+  onRenameSelected,
 }: UseFolderKeyboardShortcutsProps) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "a") {
         if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement).tagName)) return;
         e.preventDefault();
-        setSelectedIDs(new Set(items.map((item) => item.id)));
+        setSelectedIDs(new Set(items.slice(0, 100).map((item) => item.id)));
       } else if (e.key === "Escape") {
         onCancelRename();
         setSelectedIDs(new Set());
@@ -56,6 +60,16 @@ export function useFolderKeyboardShortcuts({
           });
           setCutIDs(new Set());
         }
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedIDs.size > 0) {
+          e.preventDefault();
+          onTrashSelected?.();
+        }
+      } else if (e.key === "F2") {
+        if (selectedIDs.size === 1) {
+          e.preventDefault();
+          onRenameSelected?.();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -69,5 +83,7 @@ export function useFolderKeyboardShortcuts({
     setCutIDs,
     onCancelRename,
     setSelectedIDs,
+    onTrashSelected,
+    onRenameSelected,
   ]);
 }

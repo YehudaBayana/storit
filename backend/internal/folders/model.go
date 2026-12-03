@@ -24,15 +24,16 @@ type Folder struct {
 }
 
 type LibraryItem struct {
-	ID        uuid.UUID  `json:"id"`
-	ItemType  string     `json:"item_type"`            // "folder" or "media"
-	MediaType string     `json:"media_type,omitempty"` // "video", etc.
-	Name      string     `json:"name"`
-	FolderID  *uuid.UUID `json:"folder_id,omitempty"`
-	Version   int        `json:"version"`
-	Status    string     `json:"status,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID           uuid.UUID  `json:"id"`
+	TrashBatchID *uuid.UUID `json:"trashBatchId,omitempty"`
+	ItemType     string     `json:"item_type"`            // "folder" or "media"
+	MediaType    string     `json:"media_type,omitempty"` // "video", etc.
+	Name         string     `json:"name"`
+	FolderID     *uuid.UUID `json:"folder_id,omitempty"`
+	Version      int        `json:"version"`
+	Status       string     `json:"status,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 type TrashBatch struct {
@@ -63,4 +64,44 @@ type MoveItemRequest struct {
 	ItemType       string     `json:"item_type"` // "folder" or "media"
 	TargetFolderID *uuid.UUID `json:"target_folder_id"`
 	Version        int        `json:"version"`
+}
+
+type Capabilities struct {
+	MaxNameLength        int `json:"maxNameLength"`
+	MaxDepth             int `json:"maxDepth"`
+	MaxItemsPerFolder    int `json:"maxItemsPerFolder"`
+	MaxFoldersPerUser    int `json:"maxFoldersPerUser"`
+	MaxBatchSize         int `json:"maxBatchSize"`
+	MaxSelectionForBatch int `json:"maxSelectionForBatch"`
+	TrashRetentionDays   int `json:"trashRetentionDays"`
+}
+
+type RestoreItemRequest struct {
+	ItemID   uuid.UUID `json:"item_id"`
+	ItemType string    `json:"item_type"`
+}
+
+type BatchItem struct {
+	Type    string    `json:"type"`
+	ID      uuid.UUID `json:"id"`
+	Version int       `json:"version"`
+}
+
+type BatchMoveRequest struct {
+	Items          []BatchItem `json:"items"`
+	TargetParentID *uuid.UUID  `json:"targetParentId"`
+	IdempotencyKey string      `json:"idempotencyKey,omitempty"`
+}
+
+type BatchTrashRequest struct {
+	Items []BatchItem `json:"items"`
+}
+
+type TreeNode struct {
+	ID          uuid.UUID  `json:"id"`
+	Name        string     `json:"name"`
+	ParentID    *uuid.UUID `json:"parentId"`
+	Depth       int        `json:"depth"`
+	ChildCount  int        `json:"childCount"`
+	HasChildren bool       `json:"hasChildren"`
 }

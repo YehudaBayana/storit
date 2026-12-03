@@ -9,6 +9,10 @@ import {
   getTrashItems,
   restoreLibraryItem,
   emptyTrashBin,
+  deleteLibraryItem,
+  permanentlyDeleteTrashBatch,
+  batchTrashItems,
+  batchMoveItems,
 } from "../api/folders";
 import { folderKeys, videoKeys } from "@/shared/api/keys";
 
@@ -65,7 +69,8 @@ export function useUpdateFolder() {
 export function useDeleteFolder() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: deleteFolder,
+    mutationFn: ({ id, itemType = "folder" }: { id: string; itemType?: "folder" | "video" }) =>
+      itemType === "folder" ? deleteFolder(id) : deleteLibraryItem(id, itemType),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
     },
@@ -98,6 +103,46 @@ export function useEmptyTrash() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: emptyTrashBin,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: folderKeys.all });
+      queryClient.invalidateQueries({ queryKey: videoKeys.all });
+    },
+  });
+}
+
+export function usePermanentlyDeleteTrashBatch() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: permanentlyDeleteTrashBatch,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: folderKeys.all });
+      queryClient.invalidateQueries({ queryKey: videoKeys.all });
+    },
+  });
+}
+
+export function useBatchTrashItems() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (items: { type: "folder" | "media"; id: string; version?: number }[]) =>
+      batchTrashItems(items),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: folderKeys.all });
+      queryClient.invalidateQueries({ queryKey: videoKeys.all });
+    },
+  });
+}
+
+export function useBatchMoveItems() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      items,
+      targetParentId,
+    }: {
+      items: { type: "folder" | "media"; id: string; version?: number }[];
+      targetParentId: string | null;
+    }) => batchMoveItems(items, targetParentId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: folderKeys.all });
       queryClient.invalidateQueries({ queryKey: videoKeys.all });

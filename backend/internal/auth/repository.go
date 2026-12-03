@@ -27,12 +27,29 @@ func NewRepository(sessions *SessionStore, db *pgxpool.Pool, secureCookies bool)
 }
 
 func (repository *Repository) CreateUser(requestContext context.Context, email, passwordHash string) (uuid.UUID, error) {
+	transaction, err := repository.db.Begin(requestContext)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer transaction.Rollback(requestContext)
+
 	var userID uuid.UUID
-	err := repository.db.QueryRow(requestContext,
+	if err := transaction.QueryRow(requestContext,
 		`INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id`,
 		email, passwordHash,
-	).Scan(&userID)
-	return userID, err
+	).Scan(&userID); err != nil {
+		return uuid.Nil, err
+	}
+	if _, err := transaction.Exec(requestContext, `
+		INSERT INTO folders (id, owner_id, parent_id, name, name_normalized, is_root, depth, version)
+		VALUES (gen_random_uuid(), $1, NULL, 'My Library', 'my library', true, 0, 1)`,
+		userID); err != nil {
+		return uuid.Nil, err
+	}
+	if err := transaction.Commit(requestContext); err != nil {
+		return uuid.Nil, err
+	}
+	return userID, nil
 }
 
 func (repository *Repository) GetUserByEmail(requestContext context.Context, email string) (*userRow, error) {

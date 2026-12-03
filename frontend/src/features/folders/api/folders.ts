@@ -15,6 +15,7 @@ type VideoStatus = "uploading" | "processing" | "ready" | "failed";
 
 export interface LibraryItem {
   id: string;
+  trashBatchId?: string;
   type: "folder" | "video";
   name: string;
   parent_id?: string | null;
@@ -33,6 +34,7 @@ export interface LibraryItem {
 
 export interface BackendLibraryItem {
   id: string;
+  trashBatchId?: string;
   item_type: "folder" | "media";
   media_type?: string;
   name: string;
@@ -70,6 +72,13 @@ export function deleteFolder(id: string) {
   });
 }
 
+export function deleteLibraryItem(id: string, itemType: "folder" | "video") {
+  const backendType = itemType === "folder" ? "folder" : "media";
+  return apiClient<void>(`/api/folders/items/${id}?type=${backendType}`, {
+    method: "DELETE",
+  });
+}
+
 export async function getFolderContents(
   id: string,
   options?: RequestOptions,
@@ -79,6 +88,7 @@ export async function getFolderContents(
     const isFolder = item.item_type === "folder";
     return {
       id: item.id,
+      trashBatchId: item.trashBatchId,
       type: isFolder ? "folder" : "video",
       name: item.name,
       parent_id: item.folder_id,
@@ -119,6 +129,7 @@ export async function getTrashItems(options?: RequestOptions): Promise<LibraryIt
     const isFolder = item.item_type === "folder";
     return {
       id: item.id,
+      trashBatchId: item.trashBatchId,
       type: isFolder ? "folder" : "video",
       name: item.name,
       parent_id: item.folder_id,
@@ -151,5 +162,32 @@ export function restoreLibraryItem(input: { item_id: string; item_type: "folder"
 export function emptyTrashBin() {
   return apiClient<void>("/api/library/trash", {
     method: "DELETE",
+    body: JSON.stringify({ confirm: true }),
+  });
+}
+
+export function permanentlyDeleteTrashBatch(batchId: string) {
+  return apiClient<void>(`/api/library/trash/${batchId}`, {
+    method: "DELETE",
+    body: JSON.stringify({ confirm: true }),
+  });
+}
+
+export function batchTrashItems(
+  items: { type: "folder" | "media"; id: string; version?: number }[],
+) {
+  return apiClient<{ affectedCount: number }>("/api/library/items/batch-trash", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+  });
+}
+
+export function batchMoveItems(
+  items: { type: "folder" | "media"; id: string; version?: number }[],
+  targetParentId: string | null,
+) {
+  return apiClient<{ affectedCount: number }>("/api/library/items/batch-move", {
+    method: "POST",
+    body: JSON.stringify({ items, targetParentId }),
   });
 }

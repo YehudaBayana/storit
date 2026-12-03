@@ -16,6 +16,7 @@ interface LibraryItemTileProps {
   onRenameSubmit: () => void;
   onRenameCancel: () => void;
   onSelect: (event: React.MouseEvent) => void;
+  onContextSelect: () => void;
   onOpen: () => void;
   onDropItem?: (draggedItem: LibraryItem, targetFolder: LibraryItem) => void;
 }
@@ -51,6 +52,7 @@ export function LibraryItemTile({
   onRenameSubmit,
   onRenameCancel,
   onSelect,
+  onContextSelect,
   onOpen,
   onDropItem,
 }: LibraryItemTileProps) {
@@ -109,7 +111,8 @@ export function LibraryItemTile({
           onClick={onSelect}
           onDoubleClick={onOpen}
           onContextMenu={(event: React.MouseEvent) => {
-            onSelect(event);
+            event.stopPropagation();
+            onContextSelect();
           }}
           style={{
             cursor: "grab",

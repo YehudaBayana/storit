@@ -1,9 +1,20 @@
 "use client";
 import React, { useState, useMemo } from "react";
-import { Text, Stack, Box, Group, Overlay, Center, Modal, Button, Select } from "@mantine/core";
+import {
+  Text,
+  Stack,
+  Box,
+  Group,
+  Overlay,
+  Center,
+  Modal,
+  Button,
+  Select,
+  TextInput,
+  Menu,
+} from "@mantine/core";
 import { Dropzone, MIME_TYPES } from "@mantine/dropzone";
 import { useRouter, useSearchParams, useParams } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   useFolders,
   useFolderContents,
@@ -14,9 +25,11 @@ import {
   useRestoreLibraryItem,
   useEmptyTrash,
   useTrashItems,
+  usePermanentlyDeleteTrashBatch,
+  useBatchTrashItems,
+  useBatchMoveItems,
 } from "../query/useFolders";
 import { LibraryItem } from "../api/folders";
-import { deleteVideo } from "@/features/videos/api/videos";
 import { useToastStore } from "@/store/useToastStore";
 import { LibraryItemTile } from "./LibraryItemTile";
 import { useVideoPlayerStore } from "@/store/useVideoPlayerStore";
@@ -45,29 +58,15 @@ export function FolderView() {
   const [renameValue, setRenameValue] = useState("");
   const [selectedIDs, setSelectedIDs] = useState<Set<string>>(new Set());
   const [cutIDs, setCutIDs] = useState<Set<string>>(new Set());
-  const [videoToDelete, setVideoToDelete] = useState<{ id: string; title: string } | null>(null);
-
   // Move modal state at the view level
   const [moveItem, setMoveItem] = useState<LibraryItem | null>(null);
   const [targetFolderId, setTargetFolderId] = useState<string | null>(null);
+  const [permanentItem, setPermanentItem] = useState<LibraryItem | null>(null);
+  const [inlineFolder, setInlineFolder] = useState<{ id: string; name: string } | null>(null);
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
 
-  const queryClient = useQueryClient();
   const showToast = useToastStore((state) => state.success);
   const showErrorToast = useToastStore((state) => state.error);
-
-  const deleteVideoMutation = useMutation({
-    mutationFn: (videoId: string) => deleteVideo(videoId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["folders"] });
-      queryClient.invalidateQueries({ queryKey: ["folderContents"] });
-      queryClient.invalidateQueries({ queryKey: ["videos"] });
-      showToast("Video deleted successfully");
-      setVideoToDelete(null);
-    },
-    onError: (err: Error) => {
-      showErrorToast(err?.message || "Failed to delete video");
-    },
-  });
 
   // Track previous folder/trash state to reset selection during render if changed
   const [prevFolderState, setPrevFolderState] = useState({ currentFolderID, viewTrash });
@@ -89,6 +88,9 @@ export function FolderView() {
   const moveItemMut = useMoveLibraryItem();
   const restoreItemMut = useRestoreLibraryItem();
   const emptyTrashMut = useEmptyTrash();
+  const permanentDeleteMut = usePermanentlyDeleteTrashBatch();
+  const batchTrashMut = useBatchTrashItems();
+  const batchMoveMut = useBatchMoveItems();
 
   const computedBreadcrumbs = useFolderBreadcrumbs(currentFolderID, foldersData);
 
@@ -104,17 +106,6 @@ export function FolderView() {
 
   const uploadHook = useFolderUpload(currentFolderID);
 
-  useFolderKeyboardShortcuts({
-    items,
-    selectedIDs,
-    cutIDs,
-    currentFolderID,
-    setSelectedIDs,
-    setCutIDs,
-    onCancelRename: () => setRenameFolderID(null),
-    onMoveItem: (params) => moveItemMut.mutate(params),
-  });
-
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFolderName.trim()) return;
@@ -125,6 +116,27 @@ export function FolderView() {
           setNewFolderName("");
           setCreateModalOpen(false);
         },
+      },
+    );
+  };
+
+  const handleStartInlineFolder = () => {
+    if (viewTrash) return;
+    setInlineFolder({ id: `temporary-${Date.now()}`, name: "Untitled Folder" });
+  };
+
+  const handleCommitInlineFolder = () => {
+    if (!inlineFolder) return;
+    const trimmedName = inlineFolder.name.trim();
+    if (!trimmedName) {
+      setInlineFolder(null);
+      return;
+    }
+    createFolderMut.mutate(
+      { name: trimmedName, parent_id: currentFolderID },
+      {
+        onSuccess: () => setInlineFolder(null),
+        onError: () => setInlineFolder(null),
       },
     );
   };
@@ -154,13 +166,80 @@ export function FolderView() {
     });
   };
 
+  const handleContextSelect = (item: LibraryItem) => {
+    setSelectedIDs((currentSelection) => {
+      if (currentSelection.has(item.id)) {
+        return new Set(currentSelection);
+      }
+      return new Set([item.id]);
+    });
+  };
+
+  const handleBatchTrash = () => {
+    const selectedItems = items
+      .filter((item) => selectedIDs.has(item.id))
+      .slice(0, 100)
+      .map((item) => ({
+        type: item.type === "folder" ? ("folder" as const) : ("media" as const),
+        id: item.id,
+        version: item.version,
+      }));
+    if (selectedItems.length === 0) return;
+    batchTrashMut.mutate(selectedItems, {
+      onSuccess: () => {
+        showToast(`Moved ${selectedItems.length} item(s) to Trash.`);
+        setSelectedIDs(new Set());
+      },
+    });
+  };
+
+  useFolderKeyboardShortcuts({
+    items,
+    selectedIDs,
+    cutIDs,
+    currentFolderID,
+    setSelectedIDs,
+    setCutIDs,
+    onCancelRename: () => setRenameFolderID(null),
+    onMoveItem: (params) => moveItemMut.mutate(params),
+    onTrashSelected: handleBatchTrash,
+    onRenameSelected: () => {
+      const selectedItem = items.find((item) => selectedIDs.has(item.id));
+      if (selectedItem?.type === "folder") {
+        setRenameFolderID(selectedItem.id);
+        setRenameValue(selectedItem.name);
+      }
+    },
+  });
+
   const selectItem = (id: string, event: React.MouseEvent) => {
     event.stopPropagation();
-    if (event.metaKey || event.ctrlKey || event.shiftKey) {
+    if (event.shiftKey) {
+      const anchorIndex = selectionAnchorId
+        ? items.findIndex((item) => item.id === selectionAnchorId)
+        : 0;
+      const targetIndex = items.findIndex((item) => item.id === id);
+      if (anchorIndex >= 0 && targetIndex >= 0) {
+        const rangeStart = Math.min(anchorIndex, targetIndex);
+        const rangeEnd = Math.max(anchorIndex, targetIndex);
+        setSelectedIDs(
+          new Set(
+            items
+              .slice(rangeStart, rangeEnd + 1)
+              .slice(0, 100)
+              .map((item) => item.id),
+          ),
+        );
+      }
+      return;
+    }
+    if (event.metaKey || event.ctrlKey) {
       toggleSelect(id);
+      setSelectionAnchorId(id);
       return;
     }
     setSelectedIDs(new Set([id]));
+    setSelectionAnchorId(id);
   };
 
   const navigateToFolder = (folderId: string | null) => {
@@ -211,7 +290,27 @@ export function FolderView() {
   const handleConfirmMove = () => {
     if (!moveItem) return;
     const finalTargetId = targetFolderId === "root" ? null : targetFolderId;
-    handleMoveItemTo(moveItem, finalTargetId);
+    const selectedItems = items.filter((item) => selectedIDs.has(item.id)).slice(0, 100);
+    if (selectedItems.length > 1) {
+      batchMoveMut.mutate(
+        {
+          items: selectedItems.map((item) => ({
+            type: item.type === "folder" ? ("folder" as const) : ("media" as const),
+            id: item.id,
+            version: item.version,
+          })),
+          targetParentId: finalTargetId,
+        },
+        {
+          onSuccess: () => {
+            showToast(`Moved ${selectedItems.length} item(s).`);
+            setSelectedIDs(new Set());
+          },
+        },
+      );
+    } else {
+      handleMoveItemTo(moveItem, finalTargetId);
+    }
     setMoveItem(null);
   };
 
@@ -309,7 +408,7 @@ export function FolderView() {
           hasTrashItems={items.length > 0}
           onNavigate={(folderId) => navigateToFolder(folderId)}
           onOpenUpload={() => uploadHook.openUploadModal()}
-          onOpenCreateFolder={() => setCreateModalOpen(true)}
+          onOpenCreateFolder={handleStartInlineFolder}
           onEmptyTrash={() => emptyTrashMut.mutate()}
           onDropItem={handleDropOnBreadcrumb}
         />
@@ -319,59 +418,166 @@ export function FolderView() {
             {cutIDs.size} item(s) cut. Press Cmd/Ctrl+V in the target folder to paste.
           </Text>
         )}
+        {selectedIDs.size > 0 && !viewTrash && (
+          <Group
+            px="md"
+            py="xs"
+            justify="space-between"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <Text size="sm" fw={600}>
+              {selectedIDs.size} selected
+            </Text>
+            <Group gap="xs">
+              <Button
+                variant="light"
+                size="compact-sm"
+                disabled={selectedIDs.size > 100}
+                onClick={() => {
+                  const firstSelected = items.find((item) => selectedIDs.has(item.id));
+                  if (firstSelected) {
+                    setMoveItem(firstSelected);
+                    setTargetFolderId(firstSelected.parent_id || "root");
+                  }
+                }}
+              >
+                Move to...
+              </Button>
+              <Button
+                color="red"
+                variant="light"
+                size="compact-sm"
+                disabled={selectedIDs.size > 100}
+                onClick={handleBatchTrash}
+              >
+                Move to Trash
+              </Button>
+              <Button variant="subtle" size="compact-sm" onClick={() => setSelectedIDs(new Set())}>
+                Clear
+              </Button>
+            </Group>
+          </Group>
+        )}
 
         <Box p="md" style={{ flex: 1 }}>
-          <Group gap="xs" align="flex-start">
-            {items.map((item) => (
-              <LibraryItemTile
-                key={item.id}
-                item={item}
-                isSelected={selectedIDs.has(item.id)}
-                isCut={cutIDs.has(item.id)}
-                isRenaming={renameFolderID === item.id}
-                renameValue={renameValue}
-                menuContent={
-                  <FolderItemMenu
-                    item={item}
-                    viewTrash={viewTrash}
-                    folders={foldersData}
-                    onRestore={(itm) =>
-                      restoreItemMut.mutate({ item_id: itm.id, item_type: itm.type })
-                    }
-                    onStartRename={(itm) => {
-                      setRenameFolderID(itm.id);
-                      setRenameValue(itm.name);
-                    }}
-                    onDeleteFolder={(itm) => {
-                      if (itm.type === "folder") {
-                        deleteFolderMut.mutate(itm.id);
+          <Menu shadow="md" width={220} position="bottom-start">
+            <Menu.ContextMenu>
+              <Box
+                p="md"
+                style={{ minHeight: "100%" }}
+                onContextMenu={() => setSelectedIDs(new Set())}
+              >
+                <Group gap="xs" align="flex-start">
+                  {inlineFolder && (
+                    <Box w={112} p="xs">
+                      <Stack gap={6} align="center">
+                        <FiFolder size={64} color="var(--mantine-color-blue-5)" />
+                        <TextInput
+                          size="xs"
+                          value={inlineFolder.name}
+                          autoFocus
+                          onFocus={(event) => event.currentTarget.select()}
+                          onChange={(event) =>
+                            setInlineFolder({ ...inlineFolder, name: event.currentTarget.value })
+                          }
+                          onBlur={handleCommitInlineFolder}
+                          onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing) return;
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              handleCommitInlineFolder();
+                            }
+                            if (event.key === "Escape") setInlineFolder(null);
+                          }}
+                        />
+                      </Stack>
+                    </Box>
+                  )}
+                  {items.map((item) => (
+                    <LibraryItemTile
+                      key={item.id}
+                      item={item}
+                      isSelected={selectedIDs.has(item.id)}
+                      isCut={cutIDs.has(item.id)}
+                      isRenaming={renameFolderID === item.id}
+                      renameValue={renameValue}
+                      menuContent={
+                        <FolderItemMenu
+                          item={item}
+                          viewTrash={viewTrash}
+                          folders={foldersData}
+                          onRestore={(itm) =>
+                            restoreItemMut.mutate({ item_id: itm.id, item_type: itm.type })
+                          }
+                          onPermanentDelete={(itm) => setPermanentItem(itm)}
+                          onStartRename={(itm) => {
+                            setRenameFolderID(itm.id);
+                            setRenameValue(itm.name);
+                          }}
+                          onDeleteFolder={(itm) => {
+                            if (itm.type === "folder") {
+                              deleteFolderMut.mutate({ id: itm.id });
+                            }
+                          }}
+                          onDeleteVideo={() => {
+                            const videoId = item.video?.id ?? item.id;
+                            deleteFolderMut.mutate({ id: videoId, itemType: "video" });
+                          }}
+                          onMoveTo={handleMoveItemTo}
+                          onOpenMoveModal={(itm) => {
+                            setMoveItem(itm);
+                            setTargetFolderId(itm.parent_id || "root");
+                          }}
+                        />
                       }
-                    }}
-                    onDeleteVideo={() => {
-                      const videoId = item.video?.id ?? item.id;
-                      setVideoToDelete({ id: videoId, title: item.name });
-                    }}
-                    onMoveTo={handleMoveItemTo}
-                    onOpenMoveModal={(itm) => {
-                      setMoveItem(itm);
-                      setTargetFolderId(itm.parent_id || "root");
-                    }}
-                  />
-                }
-                onRenameValueChange={setRenameValue}
-                onRenameSubmit={() => handleRename(item)}
-                onRenameCancel={() => setRenameFolderID(null)}
-                onSelect={(event) => selectItem(item.id, event)}
-                onOpen={() => openItem(item)}
-                onDropItem={handleDropOnFolder}
-              />
-            ))}
-          </Group>
-          {items.length === 0 && !isLoading && (
-            <Text c="dimmed" size="sm" ta="center" py="xl">
-              {viewTrash ? "Trash is empty." : "This folder is empty."}
-            </Text>
-          )}
+                      onRenameValueChange={setRenameValue}
+                      onRenameSubmit={() => handleRename(item)}
+                      onRenameCancel={() => setRenameFolderID(null)}
+                      onSelect={(event) => selectItem(item.id, event)}
+                      onContextSelect={() => handleContextSelect(item)}
+                      onOpen={() => openItem(item)}
+                      onDropItem={handleDropOnFolder}
+                    />
+                  ))}
+                </Group>
+                {items.length === 0 && !isLoading && (
+                  <Text c="dimmed" size="sm" ta="center" py="xl">
+                    {viewTrash ? "Trash is empty." : "This folder is empty."}
+                  </Text>
+                )}
+              </Box>
+            </Menu.ContextMenu>
+            <Menu.Dropdown>
+              <Menu.Item disabled={viewTrash} onClick={handleStartInlineFolder}>
+                New Folder
+              </Menu.Item>
+              {cutIDs.size > 0 && (
+                <Menu.Item
+                  disabled={viewTrash}
+                  onClick={() => {
+                    const itemsToMove = items.filter((item) => cutIDs.has(item.id));
+                    if (itemsToMove.length === 0) return;
+                    batchMoveMut.mutate({
+                      items: itemsToMove.map((item) => ({
+                        type: item.type === "folder" ? ("folder" as const) : ("media" as const),
+                        id: item.id,
+                        version: item.version,
+                      })),
+                      targetParentId: currentFolderID,
+                    });
+                    setCutIDs(new Set());
+                  }}
+                >
+                  Paste
+                </Menu.Item>
+              )}
+              <Menu.Item
+                onClick={() => setSelectedIDs(new Set(items.slice(0, 100).map((item) => item.id)))}
+              >
+                Select All
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
         </Box>
 
         <CreateFolderModal
@@ -422,34 +628,34 @@ export function FolderView() {
             </Group>
           </Stack>
         </Modal>
-
         <Modal
-          opened={Boolean(videoToDelete)}
-          onClose={() => setVideoToDelete(null)}
-          title="Delete Video"
+          opened={Boolean(permanentItem)}
+          onClose={() => setPermanentItem(null)}
+          title="Delete Permanently"
           centered
-          onClick={(e) => e.stopPropagation()}
         >
-          <Text size="sm" mb="lg">
-            Are you sure you want to delete &quot;{videoToDelete?.title}&quot;? This will remove the
-            video from your database and permanently delete its media files from storage.
-          </Text>
-          <Group justify="end">
-            <Button variant="default" onClick={() => setVideoToDelete(null)}>
-              Cancel
-            </Button>
-            <Button
-              color="red"
-              loading={deleteVideoMutation.isPending}
-              onClick={() => {
-                if (videoToDelete) {
-                  deleteVideoMutation.mutate(videoToDelete.id);
-                }
-              }}
-            >
-              Delete
-            </Button>
-          </Group>
+          <Stack gap="md">
+            <Text size="sm">
+              Permanently delete &quot;{permanentItem?.name}&quot;? This cannot be undone.
+            </Text>
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setPermanentItem(null)}>
+                Cancel
+              </Button>
+              <Button
+                color="red"
+                loading={permanentDeleteMut.isPending}
+                onClick={() => {
+                  if (!permanentItem?.trashBatchId) return;
+                  permanentDeleteMut.mutate(permanentItem.trashBatchId, {
+                    onSuccess: () => setPermanentItem(null),
+                  });
+                }}
+              >
+                Delete Permanently
+              </Button>
+            </Group>
+          </Stack>
         </Modal>
       </Stack>
     </>
