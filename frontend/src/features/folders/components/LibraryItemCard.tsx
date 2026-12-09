@@ -1,14 +1,15 @@
 "use client";
 
-import { ActionIcon, Box, Checkbox, Group, Image, Menu, Text, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Box, Checkbox, Group, Menu, Text, UnstyledButton } from "@mantine/core";
 import { useEffect, useState } from "react";
-import { FiFolder, FiMoreVertical, FiTrash2, FiVideo } from "react-icons/fi";
+import { FiFolder, FiMoreVertical, FiTrash2 } from "react-icons/fi";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
-import { getVideoThumbnailUrl } from "@/features/videos/api/videos";
 import { formatDate, formatFileSize } from "@/features/videos/utils/formatters";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
+import { formatFolderChildCount } from "../utils/libraryBrowse";
 import type { LibraryViewMode } from "../utils/libraryBrowse";
 import { LibraryFolderNameEditor } from "./LibraryFolderNameEditor";
+import { LibraryMediaThumbnail, getMediaCardDescriptor } from "./LibraryMediaPreview";
 
 interface LibraryItemCardProps {
   item: LibraryBrowseItem;
@@ -72,6 +73,12 @@ export function LibraryItemCard({
   const [contextMenuOpened, setContextMenuOpened] = useState(false);
   const isFolder = item.item_type === "folder";
   const typeLabel = isFolder ? "Folder" : item.media_type || "Media";
+  const MediaIcon = getMediaCardDescriptor(item.media_type).icon;
+  const listTypeText = isFolder
+    ? item.child_count !== undefined
+      ? `Folder · ${formatFolderChildCount(item.child_count)}`
+      : "Folder"
+    : typeLabel;
   useEffect(() => {
     if (!contextMenuOpened) return;
     const closeContextMenu = () => setContextMenuOpened(false);
@@ -106,7 +113,7 @@ export function LibraryItemCard({
       onCancel={onEditCancel ?? (() => undefined)}
     />
   ) : (
-    <Text size="sm" truncate>
+    <Text size="sm" truncate title={item.name}>
       {item.name}
     </Text>
   );
@@ -203,12 +210,12 @@ export function LibraryItemCard({
                         {isFolder ? (
                           <FiFolder size={17} color="var(--mantine-color-blue-5)" />
                         ) : (
-                          <FiVideo size={17} />
+                          <MediaIcon size={17} />
                         )}
                         {folderName}
                       </Group>
-                      <Text size="sm" c="dimmed" w={90}>
-                        {typeLabel}
+                      <Text size="sm" c="dimmed" w={130} truncate>
+                        {listTypeText}
                       </Text>
                       <Text size="sm" c="dimmed" w={90} ta="right">
                         {isFolder || item.size_bytes === undefined
@@ -305,6 +312,7 @@ export function LibraryItemCard({
                 <Box
                   mb="xs"
                   style={{
+                    position: "relative",
                     width: "100%",
                     aspectRatio: "16 / 9",
                     display: "flex",
@@ -318,19 +326,14 @@ export function LibraryItemCard({
                   {isFolder ? (
                     <FiFolder size={46} color="var(--mantine-color-blue-5)" strokeWidth={1.2} />
                   ) : (
-                    <Image
-                      src={getVideoThumbnailUrl(item.id)}
-                      alt=""
-                      loading="lazy"
-                      w="100%"
-                      h="100%"
-                      fit="cover"
-                    />
+                    <LibraryMediaThumbnail item={item} />
                   )}
                 </Box>
                 {folderName}
                 <Text size="xs" c="dimmed">
-                  {isFolder ? "Folder" : formatDate(item.updated_at)}
+                  {isFolder
+                    ? formatFolderChildCount(item.child_count)
+                    : formatDate(item.updated_at)}
                 </Text>
               </UnstyledButton>
               <Box style={{ position: "absolute", top: 8, right: 8 }}>{actions}</Box>

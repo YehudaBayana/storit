@@ -247,6 +247,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       name: mutationName,
       folder_id: currentPath.at(-1)?.id ?? null,
       version: 0,
+      child_count: 0,
       created_at: now,
       updated_at: now,
     };

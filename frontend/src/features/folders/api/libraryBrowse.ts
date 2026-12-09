@@ -18,6 +18,9 @@ export interface LibraryBrowseItem {
   version: number;
   status?: string;
   size_bytes?: number;
+  child_count?: number;
+  duration_ms?: number;
+  has_thumbnail?: boolean;
   created_at: string;
   updated_at: string;
 }

@@ -84,6 +84,12 @@ export function validateFolderName(name: string, maximumLength = 255): string | 
   return null;
 }
 
+export function formatFolderChildCount(childCount?: number): string {
+  if (childCount === undefined || childCount === null) return "Folder";
+  if (childCount === 0) return "Empty";
+  return childCount === 1 ? "1 item" : `${childCount} items`;
+}
+
 export function getServerSort(option: LibrarySortOption) {
   if (option.startsWith("modified")) {
     return {

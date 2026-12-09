@@ -1,5 +1,6 @@
 import {
   filterAndSortLibraryItems,
+  formatFolderChildCount,
   getFolderTreeKeyboardTarget,
   getFolderTreePath,
   getMoveFolderOptions,
@@ -167,5 +168,14 @@ describe("validateFolderName", () => {
   it("counts Unicode code points when enforcing the name limit", () => {
     expect(validateFolderName("📁📁", 1)).not.toBeNull();
     expect(validateFolderName("📁", 1)).toBeNull();
+  });
+});
+
+describe("formatFolderChildCount", () => {
+  it("formats undefined, empty, singular, and plural folder child counts", () => {
+    expect(formatFolderChildCount(undefined)).toBe("Folder");
+    expect(formatFolderChildCount(0)).toBe("Empty");
+    expect(formatFolderChildCount(1)).toBe("1 item");
+    expect(formatFolderChildCount(4)).toBe("4 items");
   });
 });

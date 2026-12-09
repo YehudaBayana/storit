@@ -266,7 +266,7 @@ export function LibraryItemCollection({
         <Text size="xs" fw={700} c="dimmed" style={{ flex: 1 }}>
           NAME
         </Text>
-        <Text size="xs" fw={700} c="dimmed" w={90}>
+        <Text size="xs" fw={700} c="dimmed" w={130}>
           TYPE
         </Text>
         <Text size="xs" fw={700} c="dimmed" w={90} ta="right">

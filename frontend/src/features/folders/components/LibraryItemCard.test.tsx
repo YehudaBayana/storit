@@ -167,4 +167,102 @@ describe("LibraryItemCard", () => {
     expect(screen.getByText("-")).toBeTruthy();
     expect(screen.getByText("2.0 KB")).toBeTruthy();
   });
+
+  it("displays immediate folder child counts in grid and list views", () => {
+    render(
+      <>
+        <LibraryItemCard
+          item={{ ...folder, id: "folder-empty", child_count: 0 }}
+          viewMode="grid"
+          onOpen={jest.fn()}
+          onRename={jest.fn()}
+          onMove={jest.fn()}
+          onTrash={jest.fn()}
+        />
+        <LibraryItemCard
+          item={{ ...folder, id: "folder-single", child_count: 1 }}
+          viewMode="grid"
+          onOpen={jest.fn()}
+          onRename={jest.fn()}
+          onMove={jest.fn()}
+          onTrash={jest.fn()}
+        />
+        <LibraryItemCard
+          item={{ ...folder, id: "folder-list", child_count: 3 }}
+          viewMode="list"
+          onOpen={jest.fn()}
+          onRename={jest.fn()}
+          onMove={jest.fn()}
+          onTrash={jest.fn()}
+        />
+      </>,
+    );
+
+    expect(screen.getByText("Empty")).toBeTruthy();
+    expect(screen.getByText("1 item")).toBeTruthy();
+    expect(screen.getByText("Folder · 3 items")).toBeTruthy();
+  });
+
+  it("displays media duration badge and falls back to placeholder when thumbnail is missing or fails", () => {
+    const { container, rerender } = render(
+      <LibraryItemCard
+        item={{
+          ...media,
+          media_type: "video",
+          duration_ms: 125_000,
+          has_thumbnail: true,
+        }}
+        viewMode="grid"
+        onOpen={jest.fn()}
+        onRename={jest.fn()}
+        onMove={jest.fn()}
+        onTrash={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText("00:02:05")).toBeTruthy();
+    const thumbnail = container.querySelector("img");
+    expect(thumbnail).toBeTruthy();
+    if (thumbnail) fireEvent.error(thumbnail);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByTestId("media-thumbnail-placeholder")).toBeTruthy();
+
+    rerender(
+      <LibraryItemCard
+        item={{
+          ...media,
+          id: "media-no-thumb",
+          media_type: "video",
+          has_thumbnail: false,
+        }}
+        viewMode="grid"
+        onOpen={jest.fn()}
+        onRename={jest.fn()}
+        onMove={jest.fn()}
+        onTrash={jest.fn()}
+      />,
+    );
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByTestId("media-thumbnail-placeholder")).toBeTruthy();
+    expect(screen.queryByText("00:00:00")).toBeNull();
+
+    rerender(
+      <LibraryItemCard
+        item={{
+          ...media,
+          id: "media-future",
+          media_type: "audio",
+        }}
+        viewMode="grid"
+        onOpen={jest.fn()}
+        onRename={jest.fn()}
+        onMove={jest.fn()}
+        onTrash={jest.fn()}
+      />,
+    );
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByTestId("media-thumbnail-placeholder")).toBeTruthy();
+  });
 });

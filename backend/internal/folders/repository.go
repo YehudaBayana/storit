@@ -460,7 +460,8 @@ func scanLibraryItem(row pgx.Row) (LibraryItem, error) {
 	var item LibraryItem
 	if err := row.Scan(
 		&item.ID, &item.ItemType, &item.MediaType, &item.Name, &item.FolderID,
-		&item.Version, &item.Status, &item.SizeBytes, &item.CreatedAt, &item.UpdatedAt,
+		&item.Version, &item.Status, &item.SizeBytes, &item.ChildCount,
+		&item.DurationMs, &item.HasThumbnail, &item.CreatedAt, &item.UpdatedAt,
 	); err != nil {
 		return LibraryItem{}, err
 	}
@@ -469,13 +470,21 @@ func scanLibraryItem(row pgx.Row) (LibraryItem, error) {
 
 func (r *Repository) ListContents(ctx context.Context, ownerID uuid.UUID, folderID uuid.UUID) ([]LibraryItem, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, item_type, media_type, name, folder_id, version, status, size_bytes, created_at, updated_at
+		SELECT id, item_type, media_type, name, folder_id, version, status, size_bytes, child_count, duration_ms, has_thumbnail, created_at, updated_at
 		FROM (
-		SELECT id, 'folder' AS item_type, '' AS media_type, name, parent_id AS folder_id, version, 'ready' AS status, NULL::bigint AS size_bytes, created_at, updated_at
-		FROM folders
-		WHERE owner_id = $1 AND parent_id = $2 AND trashed_at IS NULL
+		SELECT folder.id, 'folder' AS item_type, '' AS media_type, folder.name, folder.parent_id AS folder_id, folder.version, 'ready' AS status, NULL::bigint AS size_bytes,
+		       (
+		        (SELECT COUNT(*)::int FROM folders child
+		         WHERE child.parent_id = folder.id AND child.owner_id = $1 AND child.trashed_at IS NULL)
+		        + (SELECT COUNT(*)::int FROM video child
+		           WHERE child.folder_id = folder.id AND child.owner_id = $1 AND child.trashed_at IS NULL)
+		       ) AS child_count,
+		       NULL::int AS duration_ms, NULL::boolean AS has_thumbnail, folder.created_at, folder.updated_at
+		FROM folders AS folder
+		WHERE folder.owner_id = $1 AND folder.parent_id = $2 AND folder.trashed_at IS NULL
 		UNION ALL
-		SELECT id, 'media' AS item_type, item_type AS media_type, title AS name, folder_id, version, status, size_bytes, created_at, updated_at
+		SELECT id, 'media' AS item_type, item_type AS media_type, title AS name, folder_id, version, status, size_bytes,
+		       NULL::int AS child_count, duration_ms, (COALESCE(thumbnail_key, '') <> '') AS has_thumbnail, created_at, updated_at
 		FROM video
 		WHERE owner_id = $1 AND folder_id = $2 AND trashed_at IS NULL
 		) AS library_items
@@ -594,13 +603,21 @@ func (r *Repository) ListTree(ctx context.Context, ownerID, rootID uuid.UUID, de
 func (r *Repository) Search(ctx context.Context, ownerID uuid.UUID, query string, folderID *uuid.UUID) ([]LibraryItem, error) {
 	pattern := "%" + strings.ToLower(query) + "%"
 	rows, err := r.db.Query(ctx, `
-		SELECT id, 'folder' AS item_type, '' AS media_type, name, parent_id AS folder_id, version, 'ready' AS status, NULL::bigint AS size_bytes, created_at, updated_at
-		FROM folders
-		WHERE owner_id = $1 AND trashed_at IS NULL
-		  AND LOWER(name) LIKE $2
-		  AND ($3::uuid IS NULL OR parent_id = $3)
+		SELECT folder.id, 'folder' AS item_type, '' AS media_type, folder.name, folder.parent_id AS folder_id, folder.version, 'ready' AS status, NULL::bigint AS size_bytes,
+		       (
+		        (SELECT COUNT(*)::int FROM folders child
+		         WHERE child.parent_id = folder.id AND child.owner_id = $1 AND child.trashed_at IS NULL)
+		        + (SELECT COUNT(*)::int FROM video child
+		           WHERE child.folder_id = folder.id AND child.owner_id = $1 AND child.trashed_at IS NULL)
+		       ) AS child_count,
+		       NULL::int AS duration_ms, NULL::boolean AS has_thumbnail, folder.created_at, folder.updated_at
+		FROM folders AS folder
+		WHERE folder.owner_id = $1 AND folder.trashed_at IS NULL
+		  AND LOWER(folder.name) LIKE $2
+		  AND ($3::uuid IS NULL OR folder.parent_id = $3)
 		UNION ALL
-		SELECT id, 'media' AS item_type, item_type AS media_type, title AS name, folder_id, version, status, size_bytes, created_at, updated_at
+		SELECT id, 'media' AS item_type, item_type AS media_type, title AS name, folder_id, version, status, size_bytes,
+		       NULL::int AS child_count, duration_ms, (COALESCE(thumbnail_key, '') <> '') AS has_thumbnail, created_at, updated_at
 		FROM video
 		WHERE owner_id = $1 AND trashed_at IS NULL
 		  AND LOWER(title) LIKE $2

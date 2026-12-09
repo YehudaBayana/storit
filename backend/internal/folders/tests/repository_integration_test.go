@@ -385,6 +385,131 @@ func TestLibraryContentsAndSearchReturnMediaSizesAndSupportSizeSort(t *testing.T
 	}
 }
 
+func TestLibraryContentsAndSearchReturnChildCountsDurationAndThumbnailFlags(t *testing.T) {
+	pool := testutils.OpenTestDB(t)
+	owner := testutils.SeedAuthUser(t, pool)
+	registerFolderCleanup(t, pool, owner.ID)
+	repository := folders.NewRepository(pool, config.DefaultFolderLimits())
+	root, err := repository.GetOrCreateRoot(context.Background(), owner.ID)
+	if err != nil {
+		t.Fatalf("get fixture root: %v", err)
+	}
+	emptyFolder, err := repository.Create(context.Background(), owner.ID, &root.ID, "Meta Empty Folder")
+	if err != nil {
+		t.Fatalf("create empty folder: %v", err)
+	}
+	populatedFolder, err := repository.Create(context.Background(), owner.ID, &root.ID, "Meta Populated Folder")
+	if err != nil {
+		t.Fatalf("create populated folder: %v", err)
+	}
+	nestedFolder, err := repository.Create(context.Background(), owner.ID, &populatedFolder.ID, "Meta Nested Folder")
+	if err != nil {
+		t.Fatalf("create nested folder: %v", err)
+	}
+	if _, err := repository.Create(context.Background(), owner.ID, &nestedFolder.ID, "Meta Grandchild Folder"); err != nil {
+		t.Fatalf("create grandchild folder: %v", err)
+	}
+
+	readyClipID := uuid.New()
+	noThumbClipID := uuid.New()
+	nestedClipID := uuid.New()
+	trashedClipID := uuid.New()
+	for _, query := range []struct {
+		id           uuid.UUID
+		folderID     uuid.UUID
+		title        string
+		durationMs   *int
+		thumbnailKey *string
+		trashed      bool
+	}{
+		{id: readyClipID, folderID: root.ID, title: "Meta Ready Clip", durationMs: intPtr(45000), thumbnailKey: stringPtr("thumbs/ready.jpg")},
+		{id: noThumbClipID, folderID: root.ID, title: "Meta NoThumb Clip", durationMs: nil, thumbnailKey: nil},
+		{id: nestedClipID, folderID: populatedFolder.ID, title: "Meta Nested Clip", durationMs: intPtr(12000), thumbnailKey: stringPtr("")},
+		{id: trashedClipID, folderID: populatedFolder.ID, title: "Meta Trashed Clip", durationMs: intPtr(9000), thumbnailKey: nil, trashed: true},
+	} {
+		var trashedAt *time.Time
+		if query.trashed {
+			now := time.Now().UTC()
+			trashedAt = &now
+		}
+		if _, err := pool.Exec(context.Background(), `
+			INSERT INTO video (id, owner_id, title, original_key, folder_id, size_bytes, duration_ms, thumbnail_key, trashed_at)
+			VALUES ($1, $2, $3, $4, $5, 1024, $6, $7, $8)`,
+			query.id, owner.ID, query.title, "meta-test/"+query.id.String(), query.folderID,
+			query.durationMs, query.thumbnailKey, trashedAt); err != nil {
+			t.Fatalf("insert media %s: %v", query.title, err)
+		}
+	}
+
+	handler := folders.NewHandler(repository)
+	sessionStore := auth.NewSessionStore(pool)
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/library/folders/{id}/contents", sessionStore.Auth(http.HandlerFunc(handler.HandleLibraryContents)))
+	mux.Handle("GET /api/library/search", sessionStore.Auth(http.HandlerFunc(handler.HandleSearch)))
+	ownerCookie := &http.Cookie{Name: auth.SessionCookieName, Value: owner.Token}
+
+	contentsResponse := testutils.Request(t, mux, http.MethodGet,
+		"/api/library/folders/"+root.ID.String()+"/contents",
+		nil, nil, ownerCookie)
+	if contentsResponse.Code != http.StatusOK {
+		t.Fatalf("contents status = %d, body = %s", contentsResponse.Code, contentsResponse.Body)
+	}
+	var contentsPage folders.ContentsPage
+	if err := json.Unmarshal(contentsResponse.Body.Bytes(), &contentsPage); err != nil {
+		t.Fatalf("decode contents: %v", err)
+	}
+	itemsByID := make(map[uuid.UUID]folders.LibraryItem, len(contentsPage.Data))
+	for _, item := range contentsPage.Data {
+		itemsByID[item.ID] = item
+	}
+	if itemsByID[emptyFolder.ID].ChildCount == nil || *itemsByID[emptyFolder.ID].ChildCount != 0 ||
+		itemsByID[emptyFolder.ID].DurationMs != nil || itemsByID[emptyFolder.ID].HasThumbnail != nil {
+		t.Fatalf("empty folder metadata = %#v", itemsByID[emptyFolder.ID])
+	}
+	if itemsByID[populatedFolder.ID].ChildCount == nil || *itemsByID[populatedFolder.ID].ChildCount != 2 {
+		t.Fatalf("populated folder immediate child count = %#v, want 2", itemsByID[populatedFolder.ID].ChildCount)
+	}
+	if itemsByID[readyClipID].ChildCount != nil || itemsByID[readyClipID].DurationMs == nil ||
+		*itemsByID[readyClipID].DurationMs != 45000 || itemsByID[readyClipID].HasThumbnail == nil ||
+		!*itemsByID[readyClipID].HasThumbnail {
+		t.Fatalf("ready clip metadata = %#v", itemsByID[readyClipID])
+	}
+	if itemsByID[noThumbClipID].DurationMs != nil || itemsByID[noThumbClipID].HasThumbnail == nil ||
+		*itemsByID[noThumbClipID].HasThumbnail {
+		t.Fatalf("no-thumb clip metadata = %#v", itemsByID[noThumbClipID])
+	}
+
+	searchResponse := testutils.Request(t, mux, http.MethodGet,
+		"/api/library/search?q=Meta&scope=all",
+		nil, nil, ownerCookie)
+	if searchResponse.Code != http.StatusOK {
+		t.Fatalf("search status = %d, body = %s", searchResponse.Code, searchResponse.Body)
+	}
+	var searchItems []folders.LibraryItem
+	if err := json.Unmarshal(searchResponse.Body.Bytes(), &searchItems); err != nil {
+		t.Fatalf("decode search items: %v", err)
+	}
+	searchByID := make(map[uuid.UUID]folders.LibraryItem, len(searchItems))
+	for _, item := range searchItems {
+		searchByID[item.ID] = item
+	}
+	if searchByID[populatedFolder.ID].ChildCount == nil || *searchByID[populatedFolder.ID].ChildCount != 2 {
+		t.Fatalf("search populated folder child count = %#v", searchByID[populatedFolder.ID].ChildCount)
+	}
+	if searchByID[nestedClipID].DurationMs == nil || *searchByID[nestedClipID].DurationMs != 12000 ||
+		searchByID[nestedClipID].HasThumbnail == nil || *searchByID[nestedClipID].HasThumbnail {
+		t.Fatalf("search nested clip metadata = %#v", searchByID[nestedClipID])
+	}
+}
+
+func intPtr(value int) *int {
+	return &value
+}
+
+func stringPtr(value string) *string {
+	return &value
+}
+
 func TestLibraryFolderMutationEndpointsEnforceVersionsAndMoveRules(t *testing.T) {
 	pool := testutils.OpenTestDB(t)
 	owner := testutils.SeedAuthUser(t, pool)

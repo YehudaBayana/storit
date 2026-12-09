@@ -1,6 +1,7 @@
 package folders
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -123,5 +124,59 @@ func TestPaginateContentsSortsBySizeWithFoldersFirstAndStableCursor(t *testing.T
 	if len(ascPage) != 4 || ascPage[0].ID != folderID || ascPage[1].ID != emptyMediaID ||
 		ascPage[2].ID != smallMediaID || ascPage[3].ID != largeMediaID {
 		t.Fatalf("asc size order = %#v", ascPage)
+	}
+}
+
+func TestLibraryItemJSONPreservesZeroAndFalseMetadataByItemType(t *testing.T) {
+	emptyChildCount := 0
+	folder := LibraryItem{
+		ID:         uuid.New(),
+		ItemType:   "folder",
+		Name:       "Empty Folder",
+		ChildCount: &emptyChildCount,
+	}
+	encodedFolder, err := json.Marshal(folder)
+	if err != nil {
+		t.Fatalf("marshal folder item: %v", err)
+	}
+	var decodedFolder map[string]any
+	if err := json.Unmarshal(encodedFolder, &decodedFolder); err != nil {
+		t.Fatalf("unmarshal folder item: %v", err)
+	}
+	if decodedFolder["child_count"] != float64(0) {
+		t.Fatalf("folder child_count = %#v, want 0", decodedFolder["child_count"])
+	}
+	if _, hasDuration := decodedFolder["duration_ms"]; hasDuration {
+		t.Fatalf("unexpected folder duration_ms in %#v", decodedFolder)
+	}
+	if _, hasThumbnail := decodedFolder["has_thumbnail"]; hasThumbnail {
+		t.Fatalf("unexpected folder has_thumbnail in %#v", decodedFolder)
+	}
+
+	mediaSize := int64(0)
+	mediaDuration := 12500
+	hasThumbnail := false
+	media := LibraryItem{
+		ID:           uuid.New(),
+		ItemType:     "media",
+		MediaType:    "video",
+		Name:         "Pending Clip",
+		SizeBytes:    &mediaSize,
+		DurationMs:   &mediaDuration,
+		HasThumbnail: &hasThumbnail,
+	}
+	encodedMedia, err := json.Marshal(media)
+	if err != nil {
+		t.Fatalf("marshal media item: %v", err)
+	}
+	var decodedMedia map[string]any
+	if err := json.Unmarshal(encodedMedia, &decodedMedia); err != nil {
+		t.Fatalf("unmarshal media item: %v", err)
+	}
+	if _, hasChildCount := decodedMedia["child_count"]; hasChildCount {
+		t.Fatalf("unexpected media child_count in %#v", decodedMedia)
+	}
+	if decodedMedia["duration_ms"] != float64(12500) || decodedMedia["has_thumbnail"] != false {
+		t.Fatalf("media metadata = %#v, want duration_ms=12500 and has_thumbnail=false", decodedMedia)
 	}
 }
