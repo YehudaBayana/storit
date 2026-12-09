@@ -276,6 +276,115 @@ func TestLibraryContentsEndpointReturnsCursorPageAndOwnerScopedNotFound(t *testi
 	}
 }
 
+func TestLibraryContentsAndSearchReturnMediaSizesAndSupportSizeSort(t *testing.T) {
+	pool := testutils.OpenTestDB(t)
+	owner := testutils.SeedAuthUser(t, pool)
+	registerFolderCleanup(t, pool, owner.ID)
+	repository := folders.NewRepository(pool, config.DefaultFolderLimits())
+	root, err := repository.GetOrCreateRoot(context.Background(), owner.ID)
+	if err != nil {
+		t.Fatalf("get fixture root: %v", err)
+	}
+	folder, err := repository.Create(context.Background(), owner.ID, &root.ID, "Clip Folder")
+	if err != nil {
+		t.Fatalf("create fixture folder: %v", err)
+	}
+
+	mediaSpecs := []struct {
+		id        uuid.UUID
+		title     string
+		sizeBytes int64
+	}{
+		{id: uuid.New(), title: "Clip Small", sizeBytes: 512},
+		{id: uuid.New(), title: "Clip Large", sizeBytes: 4096},
+		{id: uuid.New(), title: "Clip Empty", sizeBytes: 0},
+	}
+	for _, spec := range mediaSpecs {
+		if _, err := pool.Exec(context.Background(), `
+			INSERT INTO video (id, owner_id, title, original_key, folder_id, size_bytes)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			spec.id, owner.ID, spec.title, "size-test/"+spec.id.String(), root.ID, spec.sizeBytes); err != nil {
+			t.Fatalf("insert media %s: %v", spec.title, err)
+		}
+	}
+
+	handler := folders.NewHandler(repository)
+	sessionStore := auth.NewSessionStore(pool)
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/library/folders/{id}/contents", sessionStore.Auth(http.HandlerFunc(handler.HandleLibraryContents)))
+	mux.Handle("GET /api/library/search", sessionStore.Auth(http.HandlerFunc(handler.HandleSearch)))
+	ownerCookie := &http.Cookie{Name: auth.SessionCookieName, Value: owner.Token}
+
+	descFirstResponse := testutils.Request(t, mux, http.MethodGet,
+		"/api/library/folders/"+root.ID.String()+"/contents?sort=size&direction=desc&limit=2",
+		nil, nil, ownerCookie)
+	if descFirstResponse.Code != http.StatusOK {
+		t.Fatalf("desc size page 1 status = %d, body = %s", descFirstResponse.Code, descFirstResponse.Body)
+	}
+	var descFirstPage folders.ContentsPage
+	if err := json.Unmarshal(descFirstResponse.Body.Bytes(), &descFirstPage); err != nil {
+		t.Fatalf("decode desc size page 1: %v", err)
+	}
+	if len(descFirstPage.Data) != 2 || descFirstPage.Data[0].ID != folder.ID ||
+		descFirstPage.Data[0].SizeBytes != nil || descFirstPage.Data[1].Name != "Clip Large" ||
+		descFirstPage.Data[1].SizeBytes == nil || *descFirstPage.Data[1].SizeBytes != 4096 ||
+		descFirstPage.Meta.NextCursor == "" {
+		t.Fatalf("desc size page 1 = %#v", descFirstPage)
+	}
+
+	descSecondResponse := testutils.Request(t, mux, http.MethodGet,
+		"/api/library/folders/"+root.ID.String()+"/contents?sort=size&direction=desc&limit=2&cursor="+descFirstPage.Meta.NextCursor,
+		nil, nil, ownerCookie)
+	if descSecondResponse.Code != http.StatusOK {
+		t.Fatalf("desc size page 2 status = %d, body = %s", descSecondResponse.Code, descSecondResponse.Body)
+	}
+	var descSecondPage folders.ContentsPage
+	if err := json.Unmarshal(descSecondResponse.Body.Bytes(), &descSecondPage); err != nil {
+		t.Fatalf("decode desc size page 2: %v", err)
+	}
+	if len(descSecondPage.Data) != 2 || descSecondPage.Data[0].Name != "Clip Small" ||
+		descSecondPage.Data[0].SizeBytes == nil || *descSecondPage.Data[0].SizeBytes != 512 ||
+		descSecondPage.Data[1].Name != "Clip Empty" || descSecondPage.Data[1].SizeBytes == nil ||
+		*descSecondPage.Data[1].SizeBytes != 0 || descSecondPage.Meta.NextCursor != "" {
+		t.Fatalf("desc size page 2 = %#v", descSecondPage)
+	}
+
+	ascResponse := testutils.Request(t, mux, http.MethodGet,
+		"/api/library/folders/"+root.ID.String()+"/contents?sort=size&direction=asc",
+		nil, nil, ownerCookie)
+	if ascResponse.Code != http.StatusOK {
+		t.Fatalf("asc size status = %d, body = %s", ascResponse.Code, ascResponse.Body)
+	}
+	var ascPage folders.ContentsPage
+	if err := json.Unmarshal(ascResponse.Body.Bytes(), &ascPage); err != nil {
+		t.Fatalf("decode asc size page: %v", err)
+	}
+	if len(ascPage.Data) != 4 || ascPage.Data[0].ID != folder.ID ||
+		ascPage.Data[1].Name != "Clip Empty" || ascPage.Data[2].Name != "Clip Small" ||
+		ascPage.Data[3].Name != "Clip Large" {
+		t.Fatalf("asc size page = %#v", ascPage)
+	}
+
+	searchResponse := testutils.Request(t, mux, http.MethodGet,
+		"/api/library/search?q=Clip&scope=all",
+		nil, nil, ownerCookie)
+	if searchResponse.Code != http.StatusOK {
+		t.Fatalf("search status = %d, body = %s", searchResponse.Code, searchResponse.Body)
+	}
+	var searchItems []folders.LibraryItem
+	if err := json.Unmarshal(searchResponse.Body.Bytes(), &searchItems); err != nil {
+		t.Fatalf("decode search items: %v", err)
+	}
+	sizeByName := make(map[string]*int64, len(searchItems))
+	for _, item := range searchItems {
+		sizeByName[item.Name] = item.SizeBytes
+	}
+	if sizeByName["Clip Folder"] != nil || sizeByName["Clip Large"] == nil || *sizeByName["Clip Large"] != 4096 ||
+		sizeByName["Clip Empty"] == nil || *sizeByName["Clip Empty"] != 0 {
+		t.Fatalf("search sizes = %#v", sizeByName)
+	}
+}
+
 func TestLibraryFolderMutationEndpointsEnforceVersionsAndMoveRules(t *testing.T) {
 	pool := testutils.OpenTestDB(t)
 	owner := testutils.SeedAuthUser(t, pool)

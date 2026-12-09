@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { FiFolder, FiMoreVertical, FiTrash2, FiVideo } from "react-icons/fi";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { getVideoThumbnailUrl } from "@/features/videos/api/videos";
-import { formatDate } from "@/features/videos/utils/formatters";
+import { formatDate, formatFileSize } from "@/features/videos/utils/formatters";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 import type { LibraryViewMode } from "../utils/libraryBrowse";
 import { LibraryFolderNameEditor } from "./LibraryFolderNameEditor";
@@ -210,8 +210,10 @@ export function LibraryItemCard({
                       <Text size="sm" c="dimmed" w={90}>
                         {typeLabel}
                       </Text>
-                      <Text size="sm" c="dimmed" w={80}>
-                        {item.size_bytes === undefined ? "-" : `${item.size_bytes} B`}
+                      <Text size="sm" c="dimmed" w={90} ta="right">
+                        {isFolder || item.size_bytes === undefined
+                          ? "-"
+                          : formatFileSize(item.size_bytes)}
                       </Text>
                       <Text size="sm" c="dimmed" w={110}>
                         {formatDate(item.updated_at)}

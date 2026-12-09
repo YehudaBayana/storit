@@ -44,16 +44,29 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   Added 200-item pages, user-scoped 30-second contents caching with mutation
   invalidation, 150 ms sidebar child prefetch, 400 px infinite loading, lazy
   thumbnails, and focus-aware grid/list virtualization above 100 items.
+- Media size metadata & size sort: **done**. Added `size_bytes` to `LibraryItem`
+  in contents and search read queries (omitted for folders, preserved for media
+  including `0`), added `sort=size` with stable cursor pagination, enabled
+  `Size (largest)` / `Size (smallest)` in toolbar and context-menu sort options,
+  and formatted right-aligned media sizes in list view (`-` for folders).
 
 ## Risks and verification
 
-- `yarn test-server` passes, including DB-backed Trash restore fallback and subtree
-  trash/restore tests. Fixed the Yarn script by moving env loading into Bash and using
-  the test helper's host translation.
-- `cd frontend && yarn verify` passes (build, lint, formatting, 15 suites/57 tests).
-  Lint reports one existing React Compiler skip warning from TanStack Virtual.
-- No blockers for this pass. Media size metadata remains omitted from the read API,
-  so size sorting is disabled and list sizes show unavailable.
+- Backend unit checks pass (`cd backend && go build ./... && go vet ./... && go test ./...`),
+  including `TestPaginateContentsSortsBySizeWithFoldersFirstAndStableCursor`.
+- `yarn test-server` is **blocked** in this environment because the Docker daemon is
+  not running (`Cannot connect to the Docker daemon at .../docker.sock`), so the new
+  DB-backed integration test `TestLibraryContentsAndSearchReturnMediaSizesAndSupportSizeSort`
+  has not run against Postgres yet.
+- Frontend checks pass for `yarn lint` (1 existing TanStack Virtual React Compiler
+  warning), `yarn format:check`, `yarn typecheck`, and `yarn test:jest` (15 suites /
+  60 tests passed). `cd frontend && yarn verify` fails at `yarn build` in this
+  environment because Next.js Turbopack child workers cannot connect over loopback
+  TCP (`connect EPERM 127.0.0.1:51100`).
+- Remaining unimplemented spec details include folder item counts (`childCount`) and
+  media duration badges / thumbnail fallback in `/library` cards, desktop drag-and-drop
+  in `/library`, global/server-side search (`scope=all`), marquee selection, and a
+  Details panel.
 - Undo rename/move checks server versions; undoing folder creation first verifies
   that the folder is still empty. Undo failures are surfaced to the user.
 - Historical risk remains: migration 000012 creates unused `folders_v2`, and its
@@ -65,9 +78,12 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 
 Historical implementation phases: Browse UI, mutations, Trash, interactions, and
 undo-toast polish are implemented and Trash integration verification has passed.
-Spec Phase 4 (Polish/accessibility and performance) is complete.
+Spec Phase 4 (Polish/accessibility and performance) and media size metadata/sort are
+complete; remaining spec details remain queued below.
 
-Next action: add media size metadata to the library read API and enable size display/sort.
+Next action: run `yarn test-server` (with Docker running) and `cd frontend && yarn verify`
+to confirm integration/build checks, then add folder immediate child counts and media
+duration/thumbnail-fallback metadata to the library read API and cards.
 
 ## Agent method
 

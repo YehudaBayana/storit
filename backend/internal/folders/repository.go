@@ -456,15 +456,26 @@ func (r *Repository) ConsumeMutationRateLimit(
 	return true, windowStart.Add(config.FolderMutationRateWindow), nil
 }
 
+func scanLibraryItem(row pgx.Row) (LibraryItem, error) {
+	var item LibraryItem
+	if err := row.Scan(
+		&item.ID, &item.ItemType, &item.MediaType, &item.Name, &item.FolderID,
+		&item.Version, &item.Status, &item.SizeBytes, &item.CreatedAt, &item.UpdatedAt,
+	); err != nil {
+		return LibraryItem{}, err
+	}
+	return item, nil
+}
+
 func (r *Repository) ListContents(ctx context.Context, ownerID uuid.UUID, folderID uuid.UUID) ([]LibraryItem, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, item_type, media_type, name, folder_id, version, status, created_at, updated_at
+		SELECT id, item_type, media_type, name, folder_id, version, status, size_bytes, created_at, updated_at
 		FROM (
-		SELECT id, 'folder' AS item_type, '' AS media_type, name, parent_id AS folder_id, version, 'ready' AS status, created_at, updated_at
+		SELECT id, 'folder' AS item_type, '' AS media_type, name, parent_id AS folder_id, version, 'ready' AS status, NULL::bigint AS size_bytes, created_at, updated_at
 		FROM folders
 		WHERE owner_id = $1 AND parent_id = $2 AND trashed_at IS NULL
 		UNION ALL
-		SELECT id, 'media' AS item_type, item_type AS media_type, title AS name, folder_id, version, status, created_at, updated_at
+		SELECT id, 'media' AS item_type, item_type AS media_type, title AS name, folder_id, version, status, size_bytes, created_at, updated_at
 		FROM video
 		WHERE owner_id = $1 AND folder_id = $2 AND trashed_at IS NULL
 		) AS library_items
@@ -476,13 +487,10 @@ func (r *Repository) ListContents(ctx context.Context, ownerID uuid.UUID, folder
 
 	var items []LibraryItem
 	for rows.Next() {
-		var item LibraryItem
-		var parentFolderID *uuid.UUID
-		err := rows.Scan(&item.ID, &item.ItemType, &item.MediaType, &item.Name, &parentFolderID, &item.Version, &item.Status, &item.CreatedAt, &item.UpdatedAt)
+		item, err := scanLibraryItem(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scan library item: %w", err)
 		}
-		item.FolderID = parentFolderID
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -586,13 +594,13 @@ func (r *Repository) ListTree(ctx context.Context, ownerID, rootID uuid.UUID, de
 func (r *Repository) Search(ctx context.Context, ownerID uuid.UUID, query string, folderID *uuid.UUID) ([]LibraryItem, error) {
 	pattern := "%" + strings.ToLower(query) + "%"
 	rows, err := r.db.Query(ctx, `
-		SELECT id, 'folder' AS item_type, '' AS media_type, name, parent_id AS folder_id, version, 'ready' AS status, created_at, updated_at
+		SELECT id, 'folder' AS item_type, '' AS media_type, name, parent_id AS folder_id, version, 'ready' AS status, NULL::bigint AS size_bytes, created_at, updated_at
 		FROM folders
 		WHERE owner_id = $1 AND trashed_at IS NULL
 		  AND LOWER(name) LIKE $2
 		  AND ($3::uuid IS NULL OR parent_id = $3)
 		UNION ALL
-		SELECT id, 'media' AS item_type, item_type AS media_type, title AS name, folder_id, version, status, created_at, updated_at
+		SELECT id, 'media' AS item_type, item_type AS media_type, title AS name, folder_id, version, status, size_bytes, created_at, updated_at
 		FROM video
 		WHERE owner_id = $1 AND trashed_at IS NULL
 		  AND LOWER(title) LIKE $2
@@ -606,8 +614,8 @@ func (r *Repository) Search(ctx context.Context, ownerID uuid.UUID, query string
 	defer rows.Close()
 	items := make([]LibraryItem, 0)
 	for rows.Next() {
-		var item LibraryItem
-		if err := rows.Scan(&item.ID, &item.ItemType, &item.MediaType, &item.Name, &item.FolderID, &item.Version, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		item, err := scanLibraryItem(rows)
+		if err != nil {
 			return nil, err
 		}
 		items = append(items, item)

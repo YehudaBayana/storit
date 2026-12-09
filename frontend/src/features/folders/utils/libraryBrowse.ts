@@ -97,6 +97,12 @@ export function getServerSort(option: LibrarySortOption) {
       direction: option.endsWith("oldest") ? ("asc" as const) : ("desc" as const),
     };
   }
+  if (option.startsWith("size")) {
+    return {
+      sort: "size" as const,
+      direction: option === "size-smallest" ? ("asc" as const) : ("desc" as const),
+    };
+  }
   return {
     sort: "name" as const,
     direction: option === "name-desc" ? ("desc" as const) : ("asc" as const),

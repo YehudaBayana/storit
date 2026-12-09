@@ -1261,14 +1261,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
             {librarySortOptions.map((option) => (
               <Menu.Item
                 key={option.value}
-                disabled={option.disabled}
-                title={
-                  option.disabled
-                    ? "Size is unavailable because the library API does not return media sizes."
-                    : undefined
-                }
                 onClick={() => {
-                  if (option.disabled) return;
                   updatePreferences((current) => ({
                     ...current,
                     sortOption: option.value as LibrarySortOption,

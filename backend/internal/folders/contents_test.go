@@ -1,9 +1,12 @@
 package folders
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"backend/internal/config"
 
 	"github.com/google/uuid"
 )
@@ -71,5 +74,54 @@ func TestTrashCursorRoundTripsAndRejectsMalformedValues(t *testing.T) {
 	}
 	if _, err := parseTrashCursor("invalid"); err == nil {
 		t.Fatal("parseTrashCursor(invalid) succeeded")
+	}
+}
+
+func TestPaginateContentsSortsBySizeWithFoldersFirstAndStableCursor(t *testing.T) {
+	options, err := parseContentsOptions(url.Values{"sort": {"size"}, "direction": {"desc"}, "limit": {"2"}}, config.DefaultFolderLimits())
+	if err != nil {
+		t.Fatalf("parseContentsOptions(size): %v", err)
+	}
+
+	folderID := uuid.New()
+	emptyMediaSize := int64(0)
+	smallMediaSize := int64(256)
+	largeMediaSize := int64(2048)
+	emptyMediaID := uuid.New()
+	smallMediaID := uuid.New()
+	largeMediaID := uuid.New()
+
+	items := []LibraryItem{
+		{ID: smallMediaID, ItemType: "media", Name: "small", SizeBytes: &smallMediaSize},
+		{ID: emptyMediaID, ItemType: "media", Name: "empty", SizeBytes: &emptyMediaSize},
+		{ID: folderID, ItemType: "folder", Name: "Folder"},
+		{ID: largeMediaID, ItemType: "media", Name: "large", SizeBytes: &largeMediaSize},
+	}
+
+	firstPage, cursor, err := paginateContents(append([]LibraryItem(nil), items...), options)
+	if err != nil {
+		t.Fatalf("paginate first size page: %v", err)
+	}
+	if len(firstPage) != 2 || firstPage[0].ID != folderID || firstPage[1].ID != largeMediaID || cursor == "" {
+		t.Fatalf("first size page = %#v, cursor = %q", firstPage, cursor)
+	}
+
+	options.cursor = cursor
+	secondPage, nextCursor, err := paginateContents(append([]LibraryItem(nil), items...), options)
+	if err != nil {
+		t.Fatalf("paginate second size page: %v", err)
+	}
+	if len(secondPage) != 2 || secondPage[0].ID != smallMediaID || secondPage[1].ID != emptyMediaID || nextCursor != "" {
+		t.Fatalf("second size page = %#v, nextCursor = %q", secondPage, nextCursor)
+	}
+
+	ascOptions := contentsOptions{sort: "size", direction: "asc", limit: 10}
+	ascPage, _, err := paginateContents(append([]LibraryItem(nil), items...), ascOptions)
+	if err != nil {
+		t.Fatalf("paginate asc size page: %v", err)
+	}
+	if len(ascPage) != 4 || ascPage[0].ID != folderID || ascPage[1].ID != emptyMediaID ||
+		ascPage[2].ID != smallMediaID || ascPage[3].ID != largeMediaID {
+		t.Fatalf("asc size order = %#v", ascPage)
 	}
 }

@@ -54,7 +54,7 @@ export function useLibraryFolderPath(folderId: string | null, userId: string | n
 
 export function useLibraryContents(
   folderId: string,
-  sort: "name" | "createdAt" | "updatedAt",
+  sort: "name" | "createdAt" | "updatedAt" | "size",
   direction: "asc" | "desc",
   userId: string | null = null,
 ) {

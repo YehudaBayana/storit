@@ -32,6 +32,7 @@ type LibraryItem struct {
 	FolderID     *uuid.UUID `json:"folder_id,omitempty"`
 	Version      int        `json:"version"`
 	Status       string     `json:"status,omitempty"`
+	SizeBytes    *int64     `json:"size_bytes,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 }

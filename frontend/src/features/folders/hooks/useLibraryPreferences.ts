@@ -14,8 +14,8 @@ export const librarySortOptions = [
   { value: "modified-oldest", label: "Modified (oldest)" },
   { value: "created-newest", label: "Created (newest)" },
   { value: "created-oldest", label: "Created (oldest)" },
-  { value: "size-largest", label: "Size (largest; unavailable)", disabled: true },
-  { value: "size-smallest", label: "Size (smallest; unavailable)", disabled: true },
+  { value: "size-largest", label: "Size (largest)" },
+  { value: "size-smallest", label: "Size (smallest)" },
 ];
 
 const defaultPreferences: LibraryPreferences = {

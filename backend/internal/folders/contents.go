@@ -19,6 +19,7 @@ type contentsCursor struct {
 	Name      string    `json:"name,omitempty"`
 	CreatedAt time.Time `json:"createdAt,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+	SizeBytes *int64    `json:"sizeBytes,omitempty"`
 }
 
 func paginateContents(items []LibraryItem, options contentsOptions) ([]LibraryItem, string, error) {
@@ -38,6 +39,7 @@ func paginateContents(items []LibraryItem, options contentsOptions) ([]LibraryIt
 			Name:      cursor.Name,
 			CreatedAt: cursor.CreatedAt,
 			UpdatedAt: cursor.UpdatedAt,
+			SizeBytes: cursor.SizeBytes,
 		}
 		for startIndex < len(items) && compareContents(items[startIndex], cursorItem, options) <= 0 {
 			startIndex++
@@ -80,6 +82,8 @@ func compareContents(leftItem, rightItem LibraryItem, options contentsOptions) i
 		comparison = compareTimes(leftItem.CreatedAt, rightItem.CreatedAt)
 	case "updatedAt":
 		comparison = compareTimes(leftItem.UpdatedAt, rightItem.UpdatedAt)
+	case "size":
+		comparison = compareSizes(leftItem.SizeBytes, rightItem.SizeBytes)
 	}
 	if options.direction == "desc" {
 		comparison = -comparison
@@ -100,6 +104,24 @@ func compareTimes(leftTime, rightTime time.Time) int {
 	return 0
 }
 
+func compareSizes(leftSize, rightSize *int64) int {
+	leftValue := int64(-1)
+	if leftSize != nil {
+		leftValue = *leftSize
+	}
+	rightValue := int64(-1)
+	if rightSize != nil {
+		rightValue = *rightSize
+	}
+	if leftValue < rightValue {
+		return -1
+	}
+	if leftValue > rightValue {
+		return 1
+	}
+	return 0
+}
+
 func encodeContentsCursor(item LibraryItem, options contentsOptions) (string, error) {
 	cursor := contentsCursor{
 		Sort:      options.sort,
@@ -114,6 +136,8 @@ func encodeContentsCursor(item LibraryItem, options contentsOptions) (string, er
 		cursor.CreatedAt = item.CreatedAt
 	case "updatedAt":
 		cursor.UpdatedAt = item.UpdatedAt
+	case "size":
+		cursor.SizeBytes = item.SizeBytes
 	}
 	encodedCursor, err := json.Marshal(cursor)
 	if err != nil {

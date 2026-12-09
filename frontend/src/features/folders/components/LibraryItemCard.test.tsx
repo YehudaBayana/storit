@@ -136,4 +136,35 @@ describe("LibraryItemCard", () => {
 
     expect(container.querySelector("img")?.getAttribute("loading")).toBe("lazy");
   });
+
+  it("displays formatted media sizes and '-' for folders in list view", () => {
+    const sizedMedia: LibraryBrowseItem = {
+      ...media,
+      media_type: "video",
+      size_bytes: 2048,
+    };
+    render(
+      <>
+        <LibraryItemCard
+          item={folder}
+          viewMode="list"
+          onOpen={jest.fn()}
+          onRename={jest.fn()}
+          onMove={jest.fn()}
+          onTrash={jest.fn()}
+        />
+        <LibraryItemCard
+          item={sizedMedia}
+          viewMode="list"
+          onOpen={jest.fn()}
+          onRename={jest.fn()}
+          onMove={jest.fn()}
+          onTrash={jest.fn()}
+        />
+      </>,
+    );
+
+    expect(screen.getByText("-")).toBeTruthy();
+    expect(screen.getByText("2.0 KB")).toBeTruthy();
+  });
 });

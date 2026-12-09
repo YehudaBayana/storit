@@ -3,6 +3,7 @@ import {
   getFolderTreeKeyboardTarget,
   getFolderTreePath,
   getMoveFolderOptions,
+  getServerSort,
   getVisibleFolderTreeNodes,
   validateFolderName,
 } from "./libraryBrowse";
@@ -71,6 +72,40 @@ describe("filterAndSortLibraryItems", () => {
     expect(filterAndSortLibraryItems(items, "", "name-desc", false).map((item) => item.id)).toEqual(
       ["media", "folder"],
     );
+  });
+
+  it("maps size sort options to server sort parameters and sorts media by size", () => {
+    expect(getServerSort("size-largest")).toEqual({ sort: "size", direction: "desc" });
+    expect(getServerSort("size-smallest")).toEqual({ sort: "size", direction: "asc" });
+
+    const sizedItems: LibraryBrowseItem[] = [
+      ...items,
+      {
+        id: "media-large",
+        item_type: "media",
+        name: "Large video",
+        version: 1,
+        size_bytes: 4096,
+        created_at: "2025-01-04T00:00:00Z",
+        updated_at: "2025-01-04T00:00:00Z",
+      },
+      {
+        id: "media-small",
+        item_type: "media",
+        name: "Small video",
+        version: 1,
+        size_bytes: 512,
+        created_at: "2025-01-05T00:00:00Z",
+        updated_at: "2025-01-05T00:00:00Z",
+      },
+    ];
+
+    expect(
+      filterAndSortLibraryItems(sizedItems, "", "size-largest", true).map((item) => item.id),
+    ).toEqual(["folder", "media-large", "media-small", "media"]);
+    expect(
+      filterAndSortLibraryItems(sizedItems, "", "size-smallest", true).map((item) => item.id),
+    ).toEqual(["folder", "media", "media-small", "media-large"]);
   });
 });
 

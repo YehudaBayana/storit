@@ -28,4 +28,32 @@ describe("LibraryViewToolbar", () => {
     fireEvent.click(selectButton);
     expect(onToggleSelectionMode).toHaveBeenCalledTimes(1);
   });
+
+  it("enables size sort options and notifies when selected", () => {
+    const onSortChange = jest.fn();
+    render(
+      <LibraryViewToolbar
+        breadcrumbs={[{ id: null, name: "My Library" }]}
+        isMobile={false}
+        isSelectionMode={false}
+        searchValue=""
+        preferences={{ viewMode: "grid", sortOption: "name-asc", foldersFirst: true }}
+        onNavigate={jest.fn()}
+        onOpenMobileSidebar={jest.fn()}
+        onToggleSelectionMode={jest.fn()}
+        onStartCreateFolder={jest.fn()}
+        onSearchChange={jest.fn()}
+        onSortChange={onSortChange}
+        onToggleFoldersFirst={jest.fn()}
+        onViewModeChange={jest.fn()}
+      />,
+    );
+
+    const sortInput = screen.getByRole("combobox", { name: "Sort library items" });
+    fireEvent.click(sortInput);
+    const sizeLargestOption = screen.getByRole("option", { name: "Size (largest)" });
+    expect(sizeLargestOption.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(sizeLargestOption);
+    expect(onSortChange).toHaveBeenCalledWith("size-largest");
+  });
 });

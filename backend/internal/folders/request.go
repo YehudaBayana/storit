@@ -34,7 +34,7 @@ func parseContentsOptions(query url.Values, limits config.FolderLimits) (content
 		options.direction = "asc"
 	}
 	switch options.sort {
-	case "name", "createdAt", "updatedAt":
+	case "name", "createdAt", "updatedAt", "size":
 	default:
 		return contentsOptions{}, fmt.Errorf("unsupported sort field")
 	}

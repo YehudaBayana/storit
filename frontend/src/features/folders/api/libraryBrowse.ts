@@ -149,7 +149,7 @@ export async function getLibraryFolderPath(folderId: string) {
 export function getLibraryContents(
   folderId: string,
   options: {
-    sort: "name" | "createdAt" | "updatedAt";
+    sort: "name" | "createdAt" | "updatedAt" | "size";
     direction: "asc" | "desc";
     cursor?: string;
     limit?: number;

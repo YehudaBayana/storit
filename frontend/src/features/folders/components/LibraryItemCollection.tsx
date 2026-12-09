@@ -269,7 +269,7 @@ export function LibraryItemCollection({
         <Text size="xs" fw={700} c="dimmed" w={90}>
           TYPE
         </Text>
-        <Text size="xs" fw={700} c="dimmed" w={80}>
+        <Text size="xs" fw={700} c="dimmed" w={90} ta="right">
           SIZE
         </Text>
         <Text size="xs" fw={700} c="dimmed" w={110}>
