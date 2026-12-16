@@ -879,36 +879,64 @@ func (h *Handler) HandleTree(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) HandleSearch(w http.ResponseWriter, r *http.Request) {
-	userID, ok := auth.UserIDFrom(r.Context())
+func (h *Handler) HandleSearch(responseWriter http.ResponseWriter, request *http.Request) {
+	userID, ok := auth.UserIDFrom(request.Context())
 	if !ok {
-		httputil.WriteError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		httputil.WriteError(responseWriter, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
 	}
-	query := r.URL.Query().Get("q")
-	if len([]rune(strings.TrimSpace(query))) < 2 {
-		httputil.WriteJSON(w, http.StatusOK, []LibraryItem{})
+	options, err := parseContentsOptions(request.URL.Query(), h.limits)
+	if err != nil {
+		httputil.WriteError(responseWriter, http.StatusBadRequest, "invalid_request", "invalid search query")
 		return
 	}
+	scope := request.URL.Query().Get("scope")
+	folderIDParam := request.URL.Query().Get("folderId")
+	if scope == "" {
+		if folderIDParam != "" {
+			scope = "current"
+		} else {
+			scope = "all"
+		}
+	}
+	if scope != "current" && scope != "all" {
+		httputil.WriteError(responseWriter, http.StatusBadRequest, "invalid_request", "invalid search scope")
+		return
+	}
+
+	trimmedQuery := strings.TrimSpace(request.URL.Query().Get("q"))
+	if len([]rune(trimmedQuery)) < config.MinLibrarySearchQueryRunes {
+		httputil.WriteJSON(responseWriter, http.StatusOK, ContentsPage{
+			Data: []LibraryItem{},
+			Meta: ContentsMeta{RequestID: uuid.NewString(), Total: 0},
+		})
+		return
+	}
+
 	var folderID *uuid.UUID
-	if value := r.URL.Query().Get("folderId"); value != "" {
-		parsed, err := uuid.Parse(value)
-		if err != nil {
-			httputil.WriteError(w, http.StatusNotFound, "folder_not_found", "folder not found")
+	if scope == "current" {
+		resolvedFolderID, ok := h.resolveLibraryFolderID(responseWriter, request, userID, folderIDParam)
+		if !ok {
 			return
 		}
-		folderID = &parsed
+		folderID = &resolvedFolderID
 	}
-	scope := r.URL.Query().Get("scope")
-	if scope == "all" {
-		folderID = nil
-	}
-	items, err := h.repo.Search(r.Context(), userID, strings.TrimSpace(query), folderID)
+
+	items, err := h.repo.Search(request.Context(), userID, trimmedQuery, folderID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "internal_error", "failed to search")
+		httputil.WriteError(responseWriter, http.StatusInternalServerError, "internal_error", "failed to search")
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, items)
+	total := len(items)
+	page, nextCursor, err := paginateContents(items, options)
+	if err != nil {
+		httputil.WriteError(responseWriter, http.StatusBadRequest, "invalid_request", "invalid search cursor")
+		return
+	}
+	httputil.WriteJSON(responseWriter, http.StatusOK, ContentsPage{
+		Data: page,
+		Meta: ContentsMeta{RequestID: uuid.NewString(), NextCursor: nextCursor, Total: total},
+	})
 }
 
 func (h *Handler) HandleFolder(w http.ResponseWriter, r *http.Request) {
@@ -1006,7 +1034,10 @@ func (h *Handler) HandleFolderPath(responseWriter http.ResponseWriter, request *
 }
 
 func (h *Handler) libraryFolderID(responseWriter http.ResponseWriter, request *http.Request, userID uuid.UUID) (uuid.UUID, bool) {
-	value := request.PathValue("id")
+	return h.resolveLibraryFolderID(responseWriter, request, userID, request.PathValue("id"))
+}
+
+func (h *Handler) resolveLibraryFolderID(responseWriter http.ResponseWriter, request *http.Request, userID uuid.UUID, value string) (uuid.UUID, bool) {
 	if value == "" || value == "root" {
 		root, err := h.repo.GetOrCreateRoot(request.Context(), userID)
 		if err != nil {

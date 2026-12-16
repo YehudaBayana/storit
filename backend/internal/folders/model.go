@@ -23,21 +23,27 @@ type Folder struct {
 	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
+type PathSegment struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
 type LibraryItem struct {
-	ID           uuid.UUID  `json:"id"`
-	TrashBatchID *uuid.UUID `json:"trashBatchId,omitempty"`
-	ItemType     string     `json:"item_type"`            // "folder" or "media"
-	MediaType    string     `json:"media_type,omitempty"` // "video", etc.
-	Name         string     `json:"name"`
-	FolderID     *uuid.UUID `json:"folder_id,omitempty"`
-	Version      int        `json:"version"`
-	Status       string     `json:"status,omitempty"`
-	SizeBytes    *int64     `json:"size_bytes,omitempty"`
-	ChildCount   *int       `json:"child_count,omitempty"`
-	DurationMs   *int       `json:"duration_ms,omitempty"`
-	HasThumbnail *bool      `json:"has_thumbnail,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	ID           uuid.UUID     `json:"id"`
+	TrashBatchID *uuid.UUID    `json:"trashBatchId,omitempty"`
+	ItemType     string        `json:"item_type"`            // "folder" or "media"
+	MediaType    string        `json:"media_type,omitempty"` // "video", etc.
+	Name         string        `json:"name"`
+	FolderID     *uuid.UUID    `json:"folder_id,omitempty"`
+	Path         []PathSegment `json:"path,omitempty"`
+	Version      int           `json:"version"`
+	Status       string        `json:"status,omitempty"`
+	SizeBytes    *int64        `json:"size_bytes,omitempty"`
+	ChildCount   *int          `json:"child_count,omitempty"`
+	DurationMs   *int          `json:"duration_ms,omitempty"`
+	HasThumbnail *bool         `json:"has_thumbnail,omitempty"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
 }
 
 type TrashBatch struct {

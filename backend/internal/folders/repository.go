@@ -601,7 +601,8 @@ func (r *Repository) ListTree(ctx context.Context, ownerID, rootID uuid.UUID, de
 }
 
 func (r *Repository) Search(ctx context.Context, ownerID uuid.UUID, query string, folderID *uuid.UUID) ([]LibraryItem, error) {
-	pattern := "%" + strings.ToLower(query) + "%"
+	loweredQuery := strings.ToLower(strings.TrimSpace(query))
+	normalizedQuery := NormalizeName(query)
 	rows, err := r.db.Query(ctx, `
 		SELECT folder.id, 'folder' AS item_type, '' AS media_type, folder.name, folder.parent_id AS folder_id, folder.version, 'ready' AS status, NULL::bigint AS size_bytes,
 		       (
@@ -612,19 +613,18 @@ func (r *Repository) Search(ctx context.Context, ownerID uuid.UUID, query string
 		       ) AS child_count,
 		       NULL::int AS duration_ms, NULL::boolean AS has_thumbnail, folder.created_at, folder.updated_at
 		FROM folders AS folder
-		WHERE folder.owner_id = $1 AND folder.trashed_at IS NULL
-		  AND LOWER(folder.name) LIKE $2
-		  AND ($3::uuid IS NULL OR folder.parent_id = $3)
+		WHERE folder.owner_id = $1 AND folder.trashed_at IS NULL AND folder.is_root = false
+		  AND (STRPOS(LOWER(folder.name), $2) > 0 OR ($3 <> '' AND STRPOS(folder.name_normalized, $3) > 0))
+		  AND ($4::uuid IS NULL OR folder.parent_id = $4)
 		UNION ALL
 		SELECT id, 'media' AS item_type, item_type AS media_type, title AS name, folder_id, version, status, size_bytes,
 		       NULL::int AS child_count, duration_ms, (COALESCE(thumbnail_key, '') <> '') AS has_thumbnail, created_at, updated_at
 		FROM video
 		WHERE owner_id = $1 AND trashed_at IS NULL
-		  AND LOWER(title) LIKE $2
-		  AND ($3::uuid IS NULL OR folder_id = $3)
-		ORDER BY name ASC
-		LIMIT 500`,
-		ownerID, pattern, folderID)
+		  AND STRPOS(LOWER(title), $2) > 0
+		  AND ($4::uuid IS NULL OR folder_id = $4)
+		ORDER BY name ASC`,
+		ownerID, loweredQuery, normalizedQuery, folderID)
 	if err != nil {
 		return nil, err
 	}
@@ -637,7 +637,93 @@ func (r *Repository) Search(ctx context.Context, ownerID uuid.UUID, query string
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := r.populateSearchItemPaths(ctx, ownerID, items); err != nil {
+		return nil, fmt.Errorf("populate search item paths: %w", err)
+	}
+	return items, nil
+}
+
+type ancestorFolderNode struct {
+	id       uuid.UUID
+	name     string
+	parentID *uuid.UUID
+}
+
+func (r *Repository) populateSearchItemPaths(ctx context.Context, ownerID uuid.UUID, items []LibraryItem) error {
+	parentIDSet := make(map[uuid.UUID]struct{})
+	for _, item := range items {
+		if item.FolderID != nil {
+			parentIDSet[*item.FolderID] = struct{}{}
+		}
+	}
+	if len(parentIDSet) == 0 {
+		return nil
+	}
+	parentIDs := make([]uuid.UUID, 0, len(parentIDSet))
+	for parentID := range parentIDSet {
+		parentIDs = append(parentIDs, parentID)
+	}
+
+	rows, err := r.db.Query(ctx, `
+		WITH RECURSIVE ancestors AS (
+			SELECT id, name, parent_id
+			FROM folders
+			WHERE owner_id = $1 AND trashed_at IS NULL AND id = ANY($2)
+			UNION
+			SELECT parent.id, parent.name, parent.parent_id
+			FROM folders AS parent
+			JOIN ancestors AS child ON parent.id = child.parent_id
+			WHERE parent.owner_id = $1 AND parent.trashed_at IS NULL
+		)
+		SELECT id, name, parent_id FROM ancestors`,
+		ownerID, parentIDs)
+	if err != nil {
+		return fmt.Errorf("query search item ancestors: %w", err)
+	}
+	defer rows.Close()
+
+	foldersByID := make(map[uuid.UUID]ancestorFolderNode)
+	for rows.Next() {
+		var node ancestorFolderNode
+		if err := rows.Scan(&node.id, &node.name, &node.parentID); err != nil {
+			return fmt.Errorf("scan search ancestor folder: %w", err)
+		}
+		foldersByID[node.id] = node
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate search ancestor folders: %w", err)
+	}
+
+	for index := range items {
+		if items[index].FolderID == nil {
+			continue
+		}
+		path := make([]PathSegment, 0)
+		visited := make(map[uuid.UUID]struct{})
+		currentID := items[index].FolderID
+		for currentID != nil {
+			if _, seen := visited[*currentID]; seen {
+				break
+			}
+			visited[*currentID] = struct{}{}
+			node, exists := foldersByID[*currentID]
+			if !exists {
+				break
+			}
+			path = append(path, PathSegment{ID: node.id, Name: node.name})
+			currentID = node.parentID
+		}
+		for leftIndex, rightIndex := 0, len(path)-1; leftIndex < rightIndex; leftIndex, rightIndex = leftIndex+1, rightIndex-1 {
+			path[leftIndex], path[rightIndex] = path[rightIndex], path[leftIndex]
+		}
+		if len(path) > 0 {
+			items[index].Path = path
+		}
+	}
+	return nil
 }
 
 func (r *Repository) UpdateFolder(ctx context.Context, ownerID, folderID uuid.UUID, name string, version int) (Folder, error) {

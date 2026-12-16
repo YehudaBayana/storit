@@ -180,3 +180,42 @@ func TestLibraryItemJSONPreservesZeroAndFalseMetadataByItemType(t *testing.T) {
 		t.Fatalf("media metadata = %#v, want duration_ms=12500 and has_thumbnail=false", decodedMedia)
 	}
 }
+
+func TestLibraryItemJSONIncludesSearchPathAndOmitsWhenEmpty(t *testing.T) {
+	rootID := uuid.New()
+	parentID := uuid.New()
+	itemWithPath := LibraryItem{
+		ID:       uuid.New(),
+		ItemType: "media",
+		Name:     "Clip",
+		Path: []PathSegment{
+			{ID: rootID, Name: "My Library"},
+			{ID: parentID, Name: "Travel"},
+		},
+	}
+	encodedWithPath, err := json.Marshal(itemWithPath)
+	if err != nil {
+		t.Fatalf("marshal item with path: %v", err)
+	}
+	var decodedWithPath map[string]any
+	if err := json.Unmarshal(encodedWithPath, &decodedWithPath); err != nil {
+		t.Fatalf("unmarshal item with path: %v", err)
+	}
+	rawPath, hasPath := decodedWithPath["path"].([]any)
+	if !hasPath || len(rawPath) != 2 {
+		t.Fatalf("item path = %#v, want 2 segments", decodedWithPath["path"])
+	}
+
+	itemWithoutPath := LibraryItem{ID: uuid.New(), ItemType: "folder", Name: "Root Child"}
+	encodedWithoutPath, err := json.Marshal(itemWithoutPath)
+	if err != nil {
+		t.Fatalf("marshal item without path: %v", err)
+	}
+	var decodedWithoutPath map[string]any
+	if err := json.Unmarshal(encodedWithoutPath, &decodedWithoutPath); err != nil {
+		t.Fatalf("unmarshal item without path: %v", err)
+	}
+	if _, unexpectedPath := decodedWithoutPath["path"]; unexpectedPath {
+		t.Fatalf("unexpected path in %#v", decodedWithoutPath)
+	}
+}

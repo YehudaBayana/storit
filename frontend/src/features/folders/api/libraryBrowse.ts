@@ -9,12 +9,20 @@ export interface FolderTreeNode {
   hasChildren: boolean;
 }
 
+export type LibrarySearchScope = "current" | "all";
+
+export interface LibraryPathSegment {
+  id: string;
+  name: string;
+}
+
 export interface LibraryBrowseItem {
   id: string;
   item_type: "folder" | "media";
   media_type?: string;
   name: string;
   folder_id?: string | null;
+  path?: LibraryPathSegment[];
   version: number;
   status?: string;
   size_bytes?: number;
@@ -169,4 +177,30 @@ export function getLibraryContents(
       },
     },
   );
+}
+
+export function searchLibraryItems(
+  options: {
+    query: string;
+    scope: LibrarySearchScope;
+    folderId?: string | null;
+    sort?: "name" | "createdAt" | "updatedAt" | "size";
+    direction?: "asc" | "desc";
+    cursor?: string;
+    limit?: number;
+  },
+  signal?: AbortSignal,
+) {
+  return apiClient<LibraryContentsPage>("/api/library/search", {
+    signal,
+    params: {
+      q: options.query,
+      scope: options.scope,
+      folderId: options.scope === "current" ? (options.folderId ?? "root") : undefined,
+      sort: options.sort,
+      direction: options.direction,
+      cursor: options.cursor,
+      limit: options.limit,
+    },
+  });
 }

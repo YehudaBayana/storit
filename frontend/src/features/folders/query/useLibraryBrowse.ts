@@ -8,8 +8,9 @@ import {
   moveLibraryFolder,
   moveLibraryMedia,
   renameLibraryFolder,
+  searchLibraryItems,
 } from "../api/libraryBrowse";
-import type { LibraryFolderMutationResult } from "../api/libraryBrowse";
+import type { LibraryFolderMutationResult, LibrarySearchScope } from "../api/libraryBrowse";
 
 export const libraryBrowseKeys = {
   capabilities: (userId: string | null = null) => ["library", "capabilities", userId] as const,
@@ -19,6 +20,14 @@ export const libraryBrowseKeys = {
     ["library", "path", userId, folderId] as const,
   contents: (folderId: string, sort: string, direction: string, userId: string | null = null) =>
     ["library", "contents", userId, folderId, sort, direction] as const,
+  search: (
+    query: string,
+    scope: LibrarySearchScope,
+    folderId: string | null,
+    sort: string,
+    direction: string,
+    userId: string | null = null,
+  ) => ["library", "search", userId, scope, folderId, query, sort, direction] as const,
 };
 
 const LIBRARY_CACHE_STALE_TIME = 30_000;
@@ -67,6 +76,37 @@ export function useLibraryContents(
         cursor: pageParam,
         limit: LIBRARY_CONTENTS_PAGE_SIZE,
       }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.meta.nextCursor || undefined,
+    staleTime: LIBRARY_CACHE_STALE_TIME,
+  });
+}
+
+export function useLibrarySearch(
+  query: string,
+  scope: LibrarySearchScope,
+  folderId: string | null,
+  sort: "name" | "createdAt" | "updatedAt" | "size",
+  direction: "asc" | "desc",
+  enabled: boolean,
+  userId: string | null = null,
+) {
+  return useInfiniteQuery({
+    queryKey: libraryBrowseKeys.search(query, scope, folderId, sort, direction, userId),
+    queryFn: ({ pageParam, signal }) =>
+      searchLibraryItems(
+        {
+          query,
+          scope,
+          folderId,
+          sort,
+          direction,
+          cursor: pageParam,
+          limit: LIBRARY_CONTENTS_PAGE_SIZE,
+        },
+        signal,
+      ),
+    enabled: enabled && query.trim().length >= 2,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.meta.nextCursor || undefined,
     staleTime: LIBRARY_CACHE_STALE_TIME,

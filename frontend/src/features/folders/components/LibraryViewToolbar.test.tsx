@@ -56,4 +56,59 @@ describe("LibraryViewToolbar", () => {
     fireEvent.click(sizeLargestOption);
     expect(onSortChange).toHaveBeenCalledWith("size-largest");
   });
+
+  it("supports toggling Search all folders and clearing the search input", () => {
+    const onSearchScopeChange = jest.fn();
+    const onClearSearch = jest.fn();
+    const { rerender } = render(
+      <LibraryViewToolbar
+        breadcrumbs={[{ id: null, name: "My Library" }]}
+        isMobile={false}
+        isSelectionMode={false}
+        searchValue="clip"
+        searchScope="current"
+        preferences={{ viewMode: "grid", sortOption: "name-asc", foldersFirst: true }}
+        onNavigate={jest.fn()}
+        onOpenMobileSidebar={jest.fn()}
+        onToggleSelectionMode={jest.fn()}
+        onStartCreateFolder={jest.fn()}
+        onSearchChange={jest.fn()}
+        onSearchScopeChange={onSearchScopeChange}
+        onClearSearch={onClearSearch}
+        onSortChange={jest.fn()}
+        onToggleFoldersFirst={jest.fn()}
+        onViewModeChange={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("textbox", { name: "Search current folder" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Search all folders" }));
+    expect(onSearchScopeChange).toHaveBeenCalledWith("all");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(onClearSearch).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LibraryViewToolbar
+        breadcrumbs={[{ id: null, name: "My Library" }]}
+        isMobile={false}
+        isSelectionMode={false}
+        searchValue="clip"
+        searchScope="all"
+        preferences={{ viewMode: "grid", sortOption: "name-asc", foldersFirst: true }}
+        onNavigate={jest.fn()}
+        onOpenMobileSidebar={jest.fn()}
+        onToggleSelectionMode={jest.fn()}
+        onStartCreateFolder={jest.fn()}
+        onSearchChange={jest.fn()}
+        onSearchScopeChange={onSearchScopeChange}
+        onClearSearch={onClearSearch}
+        onSortChange={jest.fn()}
+        onToggleFoldersFirst={jest.fn()}
+        onViewModeChange={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("textbox", { name: "Search all folders" })).toBeTruthy();
+  });
 });

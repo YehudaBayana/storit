@@ -3,7 +3,7 @@ import { createElement } from "react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@/test-utils";
-import { libraryBrowseKeys, useLibraryContents } from "./useLibraryBrowse";
+import { libraryBrowseKeys, useLibraryContents, useLibrarySearch } from "./useLibraryBrowse";
 
 const originalFetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
 
@@ -49,6 +49,64 @@ describe("libraryBrowseKeys", () => {
       await jest.advanceTimersByTimeAsync(30_001);
     });
     expect(result.current.isStale).toBe(true);
+    queryClient.clear();
+  });
+
+  it("isolates search cache keys and aborts in-flight search requests when the query changes", async () => {
+    expect(libraryBrowseKeys.search("clip", "all", null, "name", "asc", "user-1")).not.toEqual(
+      libraryBrowseKeys.search("clip", "all", null, "name", "asc", "user-2"),
+    );
+
+    const signals: AbortSignal[] = [];
+    let resolveFirstFetch: ((response: Response) => void) | undefined;
+    const fetchRequest = jest.fn<typeof fetch>((_input, init) => {
+      if (init?.signal) signals.push(init.signal);
+      if (signals.length === 1) {
+        return new Promise<Response>((resolve) => {
+          resolveFirstFetch = resolve;
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: [],
+          meta: { requestId: "search-2", totalEstimate: 0 },
+        }),
+      } as Response);
+    });
+    Object.defineProperty(globalThis, "fetch", { configurable: true, value: fetchRequest });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+
+    const { rerender, result } = renderHook(
+      ({ query }: { query: string }) =>
+        useLibrarySearch(query, "all", "root", "name", "asc", true, "user-1"),
+      { initialProps: { query: "tr" }, wrapper },
+    );
+
+    await waitFor(() => expect(fetchRequest).toHaveBeenCalledTimes(1));
+    expect(String(fetchRequest.mock.calls[0]?.[0])).toContain("q=tr");
+    expect(String(fetchRequest.mock.calls[0]?.[0])).toContain("scope=all");
+    expect(String(fetchRequest.mock.calls[0]?.[0])).not.toContain("folderId=");
+    expect(signals[0]?.aborted).toBe(false);
+
+    rerender({ query: "travel" });
+
+    await waitFor(() => expect(fetchRequest).toHaveBeenCalledTimes(2));
+    expect(signals[0]?.aborted).toBe(true);
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    resolveFirstFetch?.({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: [],
+        meta: { requestId: "search-1", totalEstimate: 0 },
+      }),
+    } as Response);
     queryClient.clear();
   });
 });

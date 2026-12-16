@@ -371,12 +371,12 @@ func TestLibraryContentsAndSearchReturnMediaSizesAndSupportSizeSort(t *testing.T
 	if searchResponse.Code != http.StatusOK {
 		t.Fatalf("search status = %d, body = %s", searchResponse.Code, searchResponse.Body)
 	}
-	var searchItems []folders.LibraryItem
-	if err := json.Unmarshal(searchResponse.Body.Bytes(), &searchItems); err != nil {
+	var searchPage folders.ContentsPage
+	if err := json.Unmarshal(searchResponse.Body.Bytes(), &searchPage); err != nil {
 		t.Fatalf("decode search items: %v", err)
 	}
-	sizeByName := make(map[string]*int64, len(searchItems))
-	for _, item := range searchItems {
+	sizeByName := make(map[string]*int64, len(searchPage.Data))
+	for _, item := range searchPage.Data {
 		sizeByName[item.Name] = item.SizeBytes
 	}
 	if sizeByName["Clip Folder"] != nil || sizeByName["Clip Large"] == nil || *sizeByName["Clip Large"] != 4096 ||
@@ -485,12 +485,12 @@ func TestLibraryContentsAndSearchReturnChildCountsDurationAndThumbnailFlags(t *t
 	if searchResponse.Code != http.StatusOK {
 		t.Fatalf("search status = %d, body = %s", searchResponse.Code, searchResponse.Body)
 	}
-	var searchItems []folders.LibraryItem
-	if err := json.Unmarshal(searchResponse.Body.Bytes(), &searchItems); err != nil {
+	var searchPage folders.ContentsPage
+	if err := json.Unmarshal(searchResponse.Body.Bytes(), &searchPage); err != nil {
 		t.Fatalf("decode search items: %v", err)
 	}
-	searchByID := make(map[uuid.UUID]folders.LibraryItem, len(searchItems))
-	for _, item := range searchItems {
+	searchByID := make(map[uuid.UUID]folders.LibraryItem, len(searchPage.Data))
+	for _, item := range searchPage.Data {
 		searchByID[item.ID] = item
 	}
 	if searchByID[populatedFolder.ID].ChildCount == nil || *searchByID[populatedFolder.ID].ChildCount != 2 {
@@ -735,6 +735,171 @@ func TestLibraryMutationEndpointsApplyPerUserRateLimits(t *testing.T) {
 		rateLimitedBatchResponse.Header().Get("Retry-After") == "" {
 		t.Fatalf("rate-limited batch response = %d, retry-after=%q",
 			rateLimitedBatchResponse.Code, rateLimitedBatchResponse.Header().Get("Retry-After"))
+	}
+}
+
+func TestLibrarySearchScopesPathsPaginationAndIsolation(t *testing.T) {
+	pool := testutils.OpenTestDB(t)
+	owner := testutils.SeedAuthUser(t, pool)
+	otherOwner := testutils.SeedAuthUser(t, pool)
+	registerFolderCleanup(t, pool, owner.ID)
+	registerFolderCleanup(t, pool, otherOwner.ID)
+	repository := folders.NewRepository(pool, config.DefaultFolderLimits())
+
+	root, err := repository.GetOrCreateRoot(context.Background(), owner.ID)
+	if err != nil {
+		t.Fatalf("get owner root: %v", err)
+	}
+	projectsFolder, err := repository.Create(context.Background(), owner.ID, &root.ID, "Projects")
+	if err != nil {
+		t.Fatalf("create Projects folder: %v", err)
+	}
+	yearFolder, err := repository.Create(context.Background(), owner.ID, &projectsFolder.ID, "Search 2026")
+	if err != nil {
+		t.Fatalf("create Search 2026 folder: %v", err)
+	}
+	percentFolder, err := repository.Create(context.Background(), owner.ID, &root.ID, "100% Search")
+	if err != nil {
+		t.Fatalf("create percent folder: %v", err)
+	}
+	trashedFolder, err := repository.Create(context.Background(), owner.ID, &root.ID, "Search Trashed Folder")
+	if err != nil {
+		t.Fatalf("create trashed folder: %v", err)
+	}
+	if _, err := repository.BatchTrash(context.Background(), owner.ID, []folders.BatchItem{
+		{Type: "folder", ID: trashedFolder.ID, Version: trashedFolder.Version},
+	}); err != nil {
+		t.Fatalf("trash folder: %v", err)
+	}
+
+	rootVideoID := uuid.New()
+	nestedVideoID := uuid.New()
+	trashedVideoID := uuid.New()
+	otherOwnerRoot, err := repository.GetOrCreateRoot(context.Background(), otherOwner.ID)
+	if err != nil {
+		t.Fatalf("get other owner root: %v", err)
+	}
+	if _, err := repository.Create(context.Background(), otherOwner.ID, &otherOwnerRoot.ID, "Search Foreign Folder"); err != nil {
+		t.Fatalf("create foreign folder: %v", err)
+	}
+
+	now := time.Now().UTC()
+	for _, media := range []struct {
+		id        uuid.UUID
+		ownerID   uuid.UUID
+		folderID  uuid.UUID
+		title     string
+		trashedAt *time.Time
+	}{
+		{id: rootVideoID, ownerID: owner.ID, folderID: root.ID, title: "Search Root Video"},
+		{id: nestedVideoID, ownerID: owner.ID, folderID: yearFolder.ID, title: "Search Nested Video"},
+		{id: trashedVideoID, ownerID: owner.ID, folderID: yearFolder.ID, title: "Search Trashed Video", trashedAt: &now},
+	} {
+		if _, err := pool.Exec(context.Background(), `
+			INSERT INTO video (id, owner_id, title, original_key, folder_id, size_bytes, trashed_at)
+			VALUES ($1, $2, $3, $4, $5, 1024, $6)`,
+			media.id, media.ownerID, media.title, "search-test/"+media.id.String(), media.folderID, media.trashedAt); err != nil {
+			t.Fatalf("insert media %s: %v", media.title, err)
+		}
+	}
+
+	handler := folders.NewHandler(repository)
+	sessionStore := auth.NewSessionStore(pool)
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/library/search", sessionStore.Auth(http.HandlerFunc(handler.HandleSearch)))
+	ownerCookie := &http.Cookie{Name: auth.SessionCookieName, Value: owner.Token}
+	otherCookie := &http.Cookie{Name: auth.SessionCookieName, Value: otherOwner.Token}
+
+	shortResponse := testutils.Request(t, mux, http.MethodGet, "/api/library/search?q=S&scope=all", nil, nil, ownerCookie)
+	if shortResponse.Code != http.StatusOK {
+		t.Fatalf("short query status = %d, body = %s", shortResponse.Code, shortResponse.Body)
+	}
+	var shortPage folders.ContentsPage
+	if err := json.Unmarshal(shortResponse.Body.Bytes(), &shortPage); err != nil {
+		t.Fatalf("decode short query page: %v", err)
+	}
+	if len(shortPage.Data) != 0 || shortPage.Meta.Total != 0 {
+		t.Fatalf("short query page = %#v, want empty", shortPage)
+	}
+
+	allPage1Response := testutils.Request(t, mux, http.MethodGet, "/api/library/search?q=Search&scope=all&limit=2", nil, nil, ownerCookie)
+	if allPage1Response.Code != http.StatusOK {
+		t.Fatalf("all search page 1 status = %d, body = %s", allPage1Response.Code, allPage1Response.Body)
+	}
+	var allPage1 folders.ContentsPage
+	if err := json.Unmarshal(allPage1Response.Body.Bytes(), &allPage1); err != nil {
+		t.Fatalf("decode all search page 1: %v", err)
+	}
+	if len(allPage1.Data) != 2 || allPage1.Meta.Total != 4 || allPage1.Meta.NextCursor == "" {
+		t.Fatalf("all search page 1 = %#v, want 2 items and total 4", allPage1)
+	}
+
+	allPage2Response := testutils.Request(t, mux, http.MethodGet,
+		"/api/library/search?q=Search&scope=all&limit=2&cursor="+allPage1.Meta.NextCursor,
+		nil, nil, ownerCookie)
+	if allPage2Response.Code != http.StatusOK {
+		t.Fatalf("all search page 2 status = %d, body = %s", allPage2Response.Code, allPage2Response.Body)
+	}
+	var allPage2 folders.ContentsPage
+	if err := json.Unmarshal(allPage2Response.Body.Bytes(), &allPage2); err != nil {
+		t.Fatalf("decode all search page 2: %v", err)
+	}
+	if len(allPage2.Data) != 2 || allPage2.Meta.NextCursor != "" {
+		t.Fatalf("all search page 2 = %#v, want 2 items and empty cursor", allPage2)
+	}
+
+	combinedResults := append(append([]folders.LibraryItem(nil), allPage1.Data...), allPage2.Data...)
+	itemsByID := make(map[uuid.UUID]folders.LibraryItem, len(combinedResults))
+	for _, item := range combinedResults {
+		itemsByID[item.ID] = item
+	}
+	if _, hasRoot := itemsByID[root.ID]; hasRoot {
+		t.Fatalf("root folder unexpectedly returned in search results")
+	}
+	if _, hasTrashedFolder := itemsByID[trashedFolder.ID]; hasTrashedFolder {
+		t.Fatalf("trashed folder unexpectedly returned in search results")
+	}
+	if _, hasTrashedVideo := itemsByID[trashedVideoID]; hasTrashedVideo {
+		t.Fatalf("trashed video unexpectedly returned in search results")
+	}
+	nestedVideo, ok := itemsByID[nestedVideoID]
+	if !ok || len(nestedVideo.Path) != 3 ||
+		nestedVideo.Path[0].ID != root.ID ||
+		nestedVideo.Path[1].ID != projectsFolder.ID ||
+		nestedVideo.Path[2].ID != yearFolder.ID {
+		t.Fatalf("nested video path = %#v, want [root, Projects, Search 2026]", nestedVideo.Path)
+	}
+
+	literalWildcardResponse := testutils.Request(t, mux, http.MethodGet, "/api/library/search?q=100%25&scope=all", nil, nil, ownerCookie)
+	if literalWildcardResponse.Code != http.StatusOK {
+		t.Fatalf("literal percent search status = %d", literalWildcardResponse.Code)
+	}
+	var literalPage folders.ContentsPage
+	if err := json.Unmarshal(literalWildcardResponse.Body.Bytes(), &literalPage); err != nil {
+		t.Fatalf("decode literal percent search: %v", err)
+	}
+	if len(literalPage.Data) != 1 || literalPage.Data[0].ID != percentFolder.ID {
+		t.Fatalf("literal percent search = %#v, want only percentFolder", literalPage.Data)
+	}
+
+	currentScopeResponse := testutils.Request(t, mux, http.MethodGet,
+		"/api/library/search?q=Search&scope=current&folderId=root", nil, nil, ownerCookie)
+	if currentScopeResponse.Code != http.StatusOK {
+		t.Fatalf("current scope root search status = %d", currentScopeResponse.Code)
+	}
+	var currentScopePage folders.ContentsPage
+	if err := json.Unmarshal(currentScopeResponse.Body.Bytes(), &currentScopePage); err != nil {
+		t.Fatalf("decode current scope search: %v", err)
+	}
+	if len(currentScopePage.Data) != 2 {
+		t.Fatalf("current scope root results = %#v, want 2 root items only", currentScopePage.Data)
+	}
+
+	foreignScopeResponse := testutils.Request(t, mux, http.MethodGet,
+		"/api/library/search?q=Search&scope=current&folderId="+projectsFolder.ID.String(),
+		nil, nil, otherCookie)
+	if foreignScopeResponse.Code != http.StatusNotFound {
+		t.Fatalf("foreign folder current search status = %d, want 404", foreignScopeResponse.Code)
 	}
 }
 

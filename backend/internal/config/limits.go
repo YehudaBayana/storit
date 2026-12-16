@@ -74,6 +74,7 @@ const (
 	TrashPurgeInterval                = time.Hour
 	TrashPurgeBatchSize               = 100
 	TrashTypedConfirmationItemLimit   = 1000
+	MinLibrarySearchQueryRunes        = 2
 )
 
 // Auth.

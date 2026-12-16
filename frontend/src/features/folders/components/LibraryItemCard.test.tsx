@@ -265,4 +265,50 @@ describe("LibraryItemCard", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByTestId("media-thumbnail-placeholder")).toBeTruthy();
   });
+
+  it("displays item type and full path breadcrumb in search results", () => {
+    const searchMedia: LibraryBrowseItem = {
+      ...media,
+      media_type: "video",
+      path: [
+        { id: "root", name: "My Library" },
+        { id: "projects", name: "Projects" },
+      ],
+    };
+    const searchFolder: LibraryBrowseItem = {
+      ...folder,
+      child_count: 2,
+      path: [
+        { id: "root", name: "My Library" },
+        { id: "projects", name: "Projects" },
+      ],
+    };
+
+    render(
+      <>
+        <LibraryItemCard
+          item={searchMedia}
+          viewMode="grid"
+          showItemPath
+          onOpen={jest.fn()}
+          onRename={jest.fn()}
+          onMove={jest.fn()}
+          onTrash={jest.fn()}
+        />
+        <LibraryItemCard
+          item={searchFolder}
+          viewMode="list"
+          showItemPath
+          onOpen={jest.fn()}
+          onRename={jest.fn()}
+          onMove={jest.fn()}
+          onTrash={jest.fn()}
+        />
+      </>,
+    );
+
+    expect(screen.getAllByText("My Library / Projects")).toHaveLength(2);
+    expect(screen.getByText(/video ·/)).toBeTruthy();
+    expect(screen.getByText("Folder · 2 items")).toBeTruthy();
+  });
 });

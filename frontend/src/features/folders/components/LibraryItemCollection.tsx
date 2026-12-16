@@ -27,6 +27,7 @@ interface LibraryItemCollectionProps {
   selectedItemIds: Set<string>;
   cutItemIds: Set<string>;
   isSelectionMode: boolean;
+  showItemPath?: boolean;
   folderEditor: LibraryFolderEditorState | null;
   mutationName: string;
   maxNameLength: number;
@@ -61,6 +62,7 @@ export function LibraryItemCollection({
   selectedItemIds,
   cutItemIds,
   isSelectionMode,
+  showItemPath = false,
   folderEditor,
   mutationName,
   maxNameLength,
@@ -174,6 +176,7 @@ export function LibraryItemCollection({
           isSelected={selectedItemIds.has(item.id)}
           isCut={cutItemIds.has(item.id)}
           isSelectionMode={isSelectionMode}
+          showItemPath={showItemPath}
           primaryActionRef={(element) => {
             if (element) itemElementRefs.current.set(item.id, element);
             else itemElementRefs.current.delete(item.id);

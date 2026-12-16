@@ -10,7 +10,16 @@ import {
   TextInput,
   UnstyledButton,
 } from "@mantine/core";
-import { FiChevronRight, FiFolderPlus, FiGrid, FiList, FiMenu } from "react-icons/fi";
+import {
+  FiChevronRight,
+  FiFolderPlus,
+  FiGrid,
+  FiList,
+  FiMenu,
+  FiSearch,
+  FiX,
+} from "react-icons/fi";
+import type { LibrarySearchScope } from "../api/libraryBrowse";
 import type { LibraryPreferences } from "../hooks/useLibraryPreferences";
 import { librarySortOptions } from "../hooks/useLibraryPreferences";
 import type { LibrarySortOption } from "../utils/libraryBrowse";
@@ -25,12 +34,15 @@ interface LibraryViewToolbarProps {
   isMobile: boolean;
   isSelectionMode: boolean;
   searchValue: string;
+  searchScope?: LibrarySearchScope;
   preferences: LibraryPreferences;
   onNavigate: (folderId: string | null) => void;
   onOpenMobileSidebar: () => void;
   onToggleSelectionMode: () => void;
   onStartCreateFolder: () => void;
   onSearchChange: (value: string) => void;
+  onSearchScopeChange?: (scope: LibrarySearchScope) => void;
+  onClearSearch?: () => void;
   onSortChange: (sortOption: LibrarySortOption) => void;
   onToggleFoldersFirst: (foldersFirst: boolean) => void;
   onViewModeChange: (viewMode: LibraryPreferences["viewMode"]) => void;
@@ -41,12 +53,15 @@ export function LibraryViewToolbar({
   isMobile,
   isSelectionMode,
   searchValue,
+  searchScope = "current",
   preferences,
   onNavigate,
   onOpenMobileSidebar,
   onToggleSelectionMode,
   onStartCreateFolder,
   onSearchChange,
+  onSearchScopeChange,
+  onClearSearch,
   onSortChange,
   onToggleFoldersFirst,
   onViewModeChange,
@@ -104,11 +119,30 @@ export function LibraryViewToolbar({
           New folder
         </Button>
         <TextInput
-          aria-label="Search current folder"
-          placeholder="Search this folder"
+          aria-label={searchScope === "all" ? "Search all folders" : "Search current folder"}
+          placeholder={searchScope === "all" ? "Search all folders" : "Search this folder"}
+          leftSection={<FiSearch size={15} />}
+          rightSection={
+            searchValue ? (
+              <ActionIcon
+                variant="subtle"
+                aria-label="Clear search"
+                onClick={() => (onClearSearch ? onClearSearch() : onSearchChange(""))}
+              >
+                <FiX size={14} />
+              </ActionIcon>
+            ) : null
+          }
           value={searchValue}
           onChange={(event) => onSearchChange(event.currentTarget.value)}
           style={{ flex: "1 1 200px", maxWidth: 360 }}
+        />
+        <Switch
+          label="Search all folders"
+          checked={searchScope === "all"}
+          onChange={(event) =>
+            onSearchScopeChange?.(event.currentTarget.checked ? "all" : "current")
+          }
         />
         <Select
           aria-label="Sort library items"

@@ -1,6 +1,6 @@
 "use client";
 
-import { ActionIcon, Box, Checkbox, Group, Menu, Text, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Box, Checkbox, Group, Menu, Stack, Text, UnstyledButton } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { FiFolder, FiMoreVertical, FiTrash2 } from "react-icons/fi";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
@@ -23,6 +23,7 @@ interface LibraryItemCardProps {
   isFocused?: boolean;
   isSelected?: boolean;
   isSelectionMode?: boolean;
+  showItemPath?: boolean;
   primaryActionRef?: (element: HTMLButtonElement | null) => void;
   primaryActionTabIndex?: number;
   positionInSet?: number;
@@ -53,6 +54,7 @@ export function LibraryItemCard({
   isFocused = false,
   isSelected = false,
   isSelectionMode = false,
+  showItemPath = false,
   primaryActionRef,
   primaryActionTabIndex = 0,
   positionInSet,
@@ -79,6 +81,8 @@ export function LibraryItemCard({
       ? `Folder · ${formatFolderChildCount(item.child_count)}`
       : "Folder"
     : typeLabel;
+  const pathLabel =
+    showItemPath && item.path?.length ? item.path.map((segment) => segment.name).join(" / ") : null;
   useEffect(() => {
     if (!contextMenuOpened) return;
     const closeContextMenu = () => setContextMenuOpened(false);
@@ -212,7 +216,14 @@ export function LibraryItemCard({
                         ) : (
                           <MediaIcon size={17} />
                         )}
-                        {folderName}
+                        <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
+                          {folderName}
+                          {pathLabel && (
+                            <Text size="xs" c="dimmed" truncate title={pathLabel}>
+                              {pathLabel}
+                            </Text>
+                          )}
+                        </Stack>
                       </Group>
                       <Text size="sm" c="dimmed" w={130} truncate>
                         {listTypeText}
@@ -330,11 +341,20 @@ export function LibraryItemCard({
                   )}
                 </Box>
                 {folderName}
-                <Text size="xs" c="dimmed">
+                <Text size="xs" c="dimmed" truncate>
                   {isFolder
-                    ? formatFolderChildCount(item.child_count)
-                    : formatDate(item.updated_at)}
+                    ? showItemPath
+                      ? `Folder · ${formatFolderChildCount(item.child_count)}`
+                      : formatFolderChildCount(item.child_count)
+                    : showItemPath
+                      ? `${typeLabel} · ${formatDate(item.updated_at)}`
+                      : formatDate(item.updated_at)}
                 </Text>
+                {pathLabel && (
+                  <Text size="xs" c="dimmed" truncate title={pathLabel}>
+                    {pathLabel}
+                  </Text>
+                )}
               </UnstyledButton>
               <Box style={{ position: "absolute", top: 8, right: 8 }}>{actions}</Box>
             </>

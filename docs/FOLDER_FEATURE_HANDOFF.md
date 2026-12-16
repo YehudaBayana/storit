@@ -56,24 +56,34 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   duration badges and missing/errored thumbnail placeholders, and displayed
   immediate folder counts (`Empty`, `1 item`, `N items`) in grid cards and list
   Type cells.
+- Global/server-side search (`scope=all` & paginated `scope=current`): **done**.
+  Updated `GET /api/library/search` to return cursor-paginated `ContentsPage`
+  envelopes, validate `scope=current|all` and `folderId`, exclude root and trashed
+  items, match names literally (including NFKC folder normalization), and populate
+  ancestor `path` breadcrumbs via recursive CTE. Added `searchLibraryItems` /
+  `useLibrarySearch` (with `AbortSignal` cancellation), `useLibrarySearchState`
+  (200 ms debounce, 2-char minimum for `scope=all`, server search on paginated
+  folders), toolbar `"Search all folders"` toggle and clear action, empty-state
+  recovery actions, item path/type rendering in grid and list cards, and
+  cross-folder batch-move undo.
 
 ## Risks and verification
 
 - Backend unit checks pass (`cd backend && go build ./... && go vet ./... && go test -count=1 ./...`),
-  including `TestLibraryItemJSONPreservesZeroAndFalseMetadataByItemType`;
-  integration tests compile (`go test -tags=integration -c ./internal/folders/tests`).
-- `yarn test-server` is **blocked** in this environment because the Docker daemon is
-  not running (`Cannot connect to the Docker daemon at .../docker.sock`), so DB-backed
-  integration tests (`TestLibraryContentsAndSearchReturnMediaSizesAndSupportSizeSort`
-  and `TestLibraryContentsAndSearchReturnChildCountsDurationAndThumbnailFlags`) have
-  not run against Postgres yet.
+  including `TestLibraryItemJSONIncludesSearchPathAndOmitsWhenEmpty`; integration
+  tests compile (`go test -tags=integration -c ./internal/folders/tests`).
+- `yarn test-server` is **blocked** in this environment because host port `5432`
+  is already allocated by an unrelated running container (`pgvector-db`), so
+  `storit-postgres-1` could not bind `5432` and DB-backed integration tests
+  (including `TestLibrarySearchScopesPathsPaginationAndIsolation` and updated
+  search `ContentsPage` assertions) have not run against Postgres yet.
 - Frontend checks pass for `yarn lint` (1 existing TanStack Virtual React Compiler
-  warning), `yarn format:check`, `yarn typecheck`, and `yarn test:jest` (15 suites /
-  63 tests passed). `cd frontend && yarn verify` fails at `yarn build` in this
-  environment because Next.js Turbopack child workers cannot connect over loopback
-  TCP (`connect EPERM 127.0.0.1:51100`).
-- Remaining unimplemented spec details include desktop drag-and-drop in `/library`,
-  global/server-side search (`scope=all`), marquee selection, and a Details panel.
+  warning), `yarn format:check`, `yarn typecheck`, `yarn test:jest` (16 suites /
+  67 tests passed), and `yarn next build --webpack`. `cd frontend && yarn verify`
+  still fails at `yarn build` (Turbopack) in this environment because Next.js
+  Turbopack child workers cannot connect over loopback TCP (`connect EPERM 127.0.0.1:59972`).
+- Remaining unimplemented spec details: desktop drag-and-drop in `/library`,
+  marquee selection, and a Details panel.
 - Undo rename/move checks server versions; undoing folder creation first verifies
   that the folder is still empty. Undo failures are surfaced to the user.
 - Historical risk remains: migration 000012 creates unused `folders_v2`, and its
@@ -85,13 +95,12 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
 
 Historical implementation phases: Browse UI, mutations, Trash, interactions, and
 undo-toast polish are implemented and Trash integration verification has passed.
-Spec Phase 4 (Polish/accessibility and performance), media size metadata/sort, and
-folder child counts / media duration & thumbnail fallback are complete; remaining
-spec details remain queued below.
+Spec Phase 4 (Polish/accessibility and performance), media size metadata/sort,
+folder child counts / media duration & thumbnail fallback, and global/server-side
+search are complete; remaining spec details remain queued below.
 
-Next action: run `yarn test-server` (with Docker running) and `cd frontend && yarn verify`
-to confirm integration/build checks, then implement global/server-side search
-(`scope=all`) in `/library`.
+Next action: free host port `5432` and run `yarn test-server` plus `cd frontend && yarn verify`
+to confirm integration/build checks, then implement desktop drag-and-drop in `/library`.
 
 ## Agent method
 
