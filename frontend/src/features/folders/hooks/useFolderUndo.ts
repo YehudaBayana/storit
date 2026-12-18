@@ -1,15 +1,9 @@
 import { useCallback, useEffect } from "react";
 import { toastDurationMs, useToastStore } from "@/store/useToastStore";
 import { FolderUndoHistory, type FolderUndoEntry } from "../utils/folderUndo";
+import { isEditableEventTarget } from "../utils/libraryBrowse";
 
 const folderUndoHistory = new FolderUndoHistory();
-
-function isEditingText(target: EventTarget | null) {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || target.matches("input, textarea, select, [role='textbox']"))
-  );
-}
 
 export function useFolderUndo(ownerId: string | null) {
   const showSuccessToast = useToastStore((state) => state.success);
@@ -72,7 +66,7 @@ export function useFolderUndo(ownerId: string | null) {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (isEditingText(event.target)) return;
+      if (isEditableEventTarget(event.target)) return;
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== "z") {
         return;
       }

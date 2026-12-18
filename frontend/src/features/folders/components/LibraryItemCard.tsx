@@ -1,11 +1,12 @@
 "use client";
 
 import { ActionIcon, Box, Checkbox, Group, Menu, Stack, Text, UnstyledButton } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { FiFolder, FiMoreVertical, FiTrash2 } from "react-icons/fi";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { formatDate, formatFileSize } from "@/features/videos/utils/formatters";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
+import { useCloseOnViewportChange } from "../hooks/useCloseOnViewportChange";
 import { formatFolderChildCount } from "../utils/libraryBrowse";
 import type { LibraryViewMode } from "../utils/libraryBrowse";
 import { LibraryFolderNameEditor } from "./LibraryFolderNameEditor";
@@ -83,18 +84,8 @@ export function LibraryItemCard({
     : typeLabel;
   const pathLabel =
     showItemPath && item.path?.length ? item.path.map((segment) => segment.name).join(" / ") : null;
-  useEffect(() => {
-    if (!contextMenuOpened) return;
-    const closeContextMenu = () => setContextMenuOpened(false);
-    window.addEventListener("scroll", closeContextMenu, true);
-    window.addEventListener("resize", closeContextMenu);
-    window.addEventListener("blur", closeContextMenu);
-    return () => {
-      window.removeEventListener("scroll", closeContextMenu, true);
-      window.removeEventListener("resize", closeContextMenu);
-      window.removeEventListener("blur", closeContextMenu);
-    };
-  }, [contextMenuOpened]);
+  const closeContextMenu = useCallback(() => setContextMenuOpened(false), []);
+  useCloseOnViewportChange(contextMenuOpened, closeContextMenu);
 
   const handlePrimaryClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();

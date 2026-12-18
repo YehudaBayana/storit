@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActionIcon,
   Badge,
@@ -15,8 +15,10 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { FiChevronDown, FiChevronRight, FiFolder, FiRefreshCw, FiTrash2 } from "react-icons/fi";
 import { getFolderTree, type FolderTreeNode } from "../api/libraryBrowse";
+import { useCloseOnViewportChange } from "../hooks/useCloseOnViewportChange";
 import { libraryBrowseKeys, useLibraryFolderTree } from "../query/useLibraryBrowse";
 import { useTrashBatchCount } from "../query/useFolders";
+import { dispatchKeyboardContextMenu } from "../utils/libraryBrowse";
 
 interface LibrarySidebarProps {
   userId: string | null;
@@ -147,18 +149,8 @@ export function LibrarySidebar({
     [],
   );
 
-  useEffect(() => {
-    if (!rootContextMenuOpened) return;
-    const closeRootContextMenu = () => setRootContextMenuOpened(false);
-    window.addEventListener("scroll", closeRootContextMenu, true);
-    window.addEventListener("resize", closeRootContextMenu);
-    window.addEventListener("blur", closeRootContextMenu);
-    return () => {
-      window.removeEventListener("scroll", closeRootContextMenu, true);
-      window.removeEventListener("resize", closeRootContextMenu);
-      window.removeEventListener("blur", closeRootContextMenu);
-    };
-  }, [rootContextMenuOpened]);
+  const closeRootContextMenu = useCallback(() => setRootContextMenuOpened(false), []);
+  useCloseOnViewportChange(rootContextMenuOpened, closeRootContextMenu);
 
   useEffect(() => {
     if (!treeQuery.data || !currentPathKey) return;
@@ -360,15 +352,7 @@ export function LibrarySidebar({
                   onKeyDown={(event) => {
                     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
                       event.preventDefault();
-                      const itemBounds = event.currentTarget.getBoundingClientRect();
-                      event.currentTarget.dispatchEvent(
-                        new MouseEvent("contextmenu", {
-                          bubbles: true,
-                          cancelable: true,
-                          clientX: itemBounds.left + itemBounds.width / 2,
-                          clientY: itemBounds.top + itemBounds.height / 2,
-                        }),
-                      );
+                      dispatchKeyboardContextMenu(event.currentTarget);
                       return;
                     }
                     handleTreeItemKeyDown(event, node);

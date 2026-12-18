@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
+import { isEditableEventTarget } from "../utils/libraryBrowse";
 
 interface UseLibrarySelectionShortcutsOptions {
   selectedItems: LibraryBrowseItem[];
@@ -18,12 +19,7 @@ export function useLibrarySelectionShortcuts({
 }: UseLibrarySelectionShortcutsOptions) {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      const eventTarget = event.target;
-      const isEditingText =
-        eventTarget instanceof HTMLElement &&
-        (eventTarget.isContentEditable ||
-          eventTarget.matches("input, textarea, select, [role='textbox']"));
-      if (isEditingText) return;
+      if (isEditableEventTarget(event.target)) return;
 
       if (
         !event.shiftKey &&

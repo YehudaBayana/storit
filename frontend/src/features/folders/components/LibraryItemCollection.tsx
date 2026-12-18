@@ -5,12 +5,14 @@ import { Box, Group, Stack, Text } from "@mantine/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
-import type { LibraryViewMode } from "../utils/libraryBrowse";
+import {
+  LIBRARY_GRID_GAP,
+  getLibraryGridColumnCount,
+  type LibraryViewMode,
+} from "../utils/libraryBrowse";
 import { LibraryItemCard } from "./LibraryItemCard";
 
 const VIRTUALIZATION_THRESHOLD = 100;
-const GRID_COLUMN_MIN_WIDTH = 160;
-const GRID_GAP = 16;
 
 export type LibraryFolderEditorState =
   | { kind: "create"; error: string | null; idempotencyKey: string }
@@ -90,10 +92,7 @@ export function LibraryItemCollection({
   const [collectionWidth, setCollectionWidth] = useState(0);
   const [pendingFocusItemId, setPendingFocusItemId] = useState<string | null>(null);
   const isVirtualized = items.length > VIRTUALIZATION_THRESHOLD;
-  const columnCount =
-    viewMode === "grid"
-      ? Math.max(1, Math.floor((collectionWidth + GRID_GAP) / (GRID_COLUMN_MIN_WIDTH + GRID_GAP)))
-      : 1;
+  const columnCount = viewMode === "grid" ? getLibraryGridColumnCount(collectionWidth) : 1;
   const rowCount = viewMode === "grid" ? Math.ceil(items.length / columnCount) : items.length;
   const scrollMargin = (() => {
     const scrollElement = scrollElementRef.current;
@@ -229,7 +228,7 @@ export function LibraryItemCollection({
           display: viewMode === "grid" ? "grid" : undefined,
           gridTemplateColumns:
             viewMode === "grid" ? `repeat(${columnCount}, minmax(0, 1fr))` : undefined,
-          gap: viewMode === "grid" ? GRID_GAP : undefined,
+          gap: viewMode === "grid" ? LIBRARY_GRID_GAP : undefined,
         }}
       >
         {rowItems.map((item, rowItemIndex) => renderItem(item, firstItemIndex + rowItemIndex))}
@@ -252,7 +251,7 @@ export function LibraryItemCollection({
             : {
                 display: "grid",
                 gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
-                gap: GRID_GAP,
+                gap: LIBRARY_GRID_GAP,
               }
         }
       >
