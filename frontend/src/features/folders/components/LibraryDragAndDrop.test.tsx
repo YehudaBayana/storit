@@ -39,6 +39,20 @@ describe("drag and drop helpers and overlay", () => {
     );
   });
 
+  it("allows dropping a mixed selection onto Trash and blocks empty payload", () => {
+    const folder = makeItem("f1", "folder", "Docs");
+    const media = makeItem("m1", "media", "Clip.mp4");
+    const payload = buildLibraryDragPayload(folder, [folder, media], "root-1");
+    expect(validateLibraryDrop(payload, null, "root-1", { isTrashTarget: true }).allowed).toBe(
+      true,
+    );
+    expect(
+      validateLibraryDrop({ sourceFolderId: "root-1", items: [] }, null, "root-1", {
+        isTrashTarget: true,
+      }).allowed,
+    ).toBe(false);
+  });
+
   it("computes edge auto-scroll delta near top and bottom edges", () => {
     const rect = { top: 100, bottom: 500 };
     expect(computeEdgeAutoScrollDelta(110, rect, 48)).toBeLessThan(0);

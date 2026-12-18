@@ -19,6 +19,7 @@ import { useCloseOnViewportChange } from "../hooks/useCloseOnViewportChange";
 import { libraryBrowseKeys, useLibraryFolderTree } from "../query/useLibraryBrowse";
 import { useTrashBatchCount } from "../query/useFolders";
 import { dispatchKeyboardContextMenu } from "../utils/libraryBrowse";
+import type { LibraryDragPayload } from "../utils/dragAndDrop";
 
 interface LibrarySidebarProps {
   userId: string | null;
@@ -27,6 +28,18 @@ interface LibrarySidebarProps {
   onNavigate: (folderId: string | null) => void;
   onOpenTrash: () => void;
   onCreateFolderInsideRoot: (rootFolderId: string) => void;
+  dragPayload?: LibraryDragPayload | null;
+  hoverTargetKey?: string | null;
+  isOverTrash?: boolean;
+  onDragHoverTarget?: (
+    target: {
+      key: string;
+      folderId: string | null;
+      label: string;
+      isTrashTarget?: boolean;
+    } | null,
+  ) => void;
+  onDropOnTarget?: (targetFolderId: string | null, options?: { isTrashTarget?: boolean }) => void;
 }
 
 export function LibrarySidebar({
@@ -36,6 +49,11 @@ export function LibrarySidebar({
   onNavigate,
   onOpenTrash,
   onCreateFolderInsideRoot,
+  dragPayload = null,
+  hoverTargetKey = null,
+  isOverTrash = false,
+  onDragHoverTarget,
+  onDropOnTarget,
 }: LibrarySidebarProps) {
   const queryClient = useQueryClient();
   const treeQuery = useLibraryFolderTree(undefined, 2, true, userId);
@@ -54,6 +72,8 @@ export function LibrarySidebar({
   const prefetchTimeoutsRef = useRef(new Map<string, number>());
   const hoveredNodeIdsRef = useRef(new Set<string>());
   const focusedNodeIdsRef = useRef(new Set<string>());
+  const dragExpandTimeoutRef = useRef<number | null>(null);
+  const dragExpandNodeIdRef = useRef<string | null>(null);
   const treeNodes = useMemo(
     () => [...(treeQuery.data ?? []), ...additionalTreeNodes],
     [additionalTreeNodes, treeQuery.data],
@@ -145,6 +165,10 @@ export function LibrarySidebar({
     () => () => {
       prefetchTimeoutsRef.current.forEach((timeoutId) => window.clearTimeout(timeoutId));
       prefetchTimeoutsRef.current.clear();
+      if (dragExpandTimeoutRef.current !== null) {
+        window.clearTimeout(dragExpandTimeoutRef.current);
+        dragExpandTimeoutRef.current = null;
+      }
     },
     [],
   );
@@ -186,57 +210,93 @@ export function LibrarySidebar({
     );
   }, [currentPathKey, queryClient, treeQuery.data, userId]);
 
-  const loadChildren = async (nodeId: string) => {
-    setLoadingParents((current) => new Set(current).add(nodeId));
-    setFailedParents((current) => {
-      const next = new Set(current);
-      next.delete(nodeId);
-      return next;
-    });
-    try {
-      const childNodes = await queryClient.fetchQuery({
-        queryKey: libraryBrowseKeys.tree(nodeId, 1, userId),
-        queryFn: () => getFolderTree(nodeId, 1),
-        staleTime: 30_000,
-      });
-      setAdditionalTreeNodes((current) => {
-        const nodeIds = new Set([
-          ...(treeQuery.data ?? []).map((node) => node.id),
-          ...current.map((node) => node.id),
-        ]);
-        return [...current, ...childNodes.filter((node) => !nodeIds.has(node.id))];
-      });
-      setLoadedParents((current) => new Set(current).add(nodeId));
-    } catch {
-      setFailedParents((current) => new Set(current).add(nodeId));
-    } finally {
-      setLoadingParents((current) => {
+  const loadChildren = useCallback(
+    async (nodeId: string) => {
+      setLoadingParents((current) => new Set(current).add(nodeId));
+      setFailedParents((current) => {
         const next = new Set(current);
         next.delete(nodeId);
         return next;
       });
-    }
-  };
+      try {
+        const childNodes = await queryClient.fetchQuery({
+          queryKey: libraryBrowseKeys.tree(nodeId, 1, userId),
+          queryFn: () => getFolderTree(nodeId, 1),
+          staleTime: 30_000,
+        });
+        setAdditionalTreeNodes((current) => {
+          const nodeIds = new Set([
+            ...(treeQuery.data ?? []).map((node) => node.id),
+            ...current.map((node) => node.id),
+          ]);
+          return [...current, ...childNodes.filter((node) => !nodeIds.has(node.id))];
+        });
+        setLoadedParents((current) => new Set(current).add(nodeId));
+      } catch {
+        setFailedParents((current) => new Set(current).add(nodeId));
+      } finally {
+        setLoadingParents((current) => {
+          const next = new Set(current);
+          next.delete(nodeId);
+          return next;
+        });
+      }
+    },
+    [queryClient, treeQuery.data, userId],
+  );
 
-  const toggleExpanded = async (node: FolderTreeNode) => {
-    const currentExpandedIds = expandedIds ?? defaultExpandedIds;
-    if (currentExpandedIds.has(node.id)) {
-      setExpandedIds((current) => {
-        const next = new Set(current ?? defaultExpandedIds);
-        next.delete(node.id);
-        return next;
-      });
-      return;
+  const toggleExpanded = useCallback(
+    async (node: FolderTreeNode) => {
+      const currentExpandedIds = expandedIds ?? defaultExpandedIds;
+      if (currentExpandedIds.has(node.id)) {
+        setExpandedIds((current) => {
+          const next = new Set(current ?? defaultExpandedIds);
+          next.delete(node.id);
+          return next;
+        });
+        return;
+      }
+      setExpandedIds((current) => new Set(current ?? defaultExpandedIds).add(node.id));
+      if (
+        node.hasChildren &&
+        !loadedParents.has(node.id) &&
+        !treeNodes.some((candidate) => candidate.parentId === node.id)
+      ) {
+        await loadChildren(node.id);
+      }
+    },
+    [defaultExpandedIds, expandedIds, loadChildren, loadedParents, treeNodes],
+  );
+
+  const clearDragExpandTimer = useCallback(() => {
+    if (dragExpandTimeoutRef.current !== null) {
+      window.clearTimeout(dragExpandTimeoutRef.current);
+      dragExpandTimeoutRef.current = null;
     }
-    setExpandedIds((current) => new Set(current ?? defaultExpandedIds).add(node.id));
-    if (
-      node.hasChildren &&
-      !loadedParents.has(node.id) &&
-      !treeNodes.some((candidate) => candidate.parentId === node.id)
-    ) {
-      await loadChildren(node.id);
+    dragExpandNodeIdRef.current = null;
+  }, []);
+
+  const scheduleDragExpand = useCallback(
+    (node: FolderTreeNode) => {
+      if (!dragPayload || !node.hasChildren) return;
+      if (expandedTreeNodes.has(node.id)) return;
+      if (dragExpandNodeIdRef.current === node.id) return;
+      clearDragExpandTimer();
+      dragExpandNodeIdRef.current = node.id;
+      dragExpandTimeoutRef.current = window.setTimeout(() => {
+        dragExpandTimeoutRef.current = null;
+        dragExpandNodeIdRef.current = null;
+        void toggleExpanded(node);
+      }, 650);
+    },
+    [clearDragExpandTimer, dragPayload, expandedTreeNodes, toggleExpanded],
+  );
+
+  useEffect(() => {
+    if (!dragPayload) {
+      clearDragExpandTimer();
     }
-  };
+  }, [clearDragExpandTimer, dragPayload]);
 
   const focusTreeNode = (nodeId: string) => {
     setFocusedTreeNode({ folderId: currentFolderId, nodeId });
@@ -301,6 +361,8 @@ export function LibrarySidebar({
     const childNodes = treeNodes.filter((candidate) => candidate.parentId === node.id);
     const isExpanded = expandedTreeNodes.has(node.id);
     const hasError = failedParents.has(node.id);
+    const targetKey = `folder:${node.id}`;
+    const isDragHovered = Boolean(dragPayload) && hoverTargetKey === targetKey;
     return (
       <Box key={node.id} role="none">
         <Group gap={4} wrap="nowrap" pl={depth * 14}>
@@ -340,14 +402,39 @@ export function LibrarySidebar({
               <Menu.ContextMenu>
                 <UnstyledButton
                   role="treeitem"
+                  data-drop-target-key={targetKey}
+                  data-drop-folder-id={node.id}
+                  data-drop-label={node.name}
                   aria-label={node.name}
                   aria-level={depth + 1}
                   aria-expanded={node.hasChildren ? isExpanded : undefined}
                   aria-selected={currentFolderId === null}
                   onClick={() => onNavigate(null)}
                   onFocus={() => handleTreeNodeFocus(node)}
-                  onMouseEnter={() => handleTreeNodeMouseEnter(node)}
-                  onMouseLeave={() => handleTreeNodeMouseLeave(node.id)}
+                  onMouseEnter={() => {
+                    handleTreeNodeMouseEnter(node);
+                    if (dragPayload) {
+                      onDragHoverTarget?.({
+                        key: targetKey,
+                        folderId: node.id,
+                        label: node.name,
+                      });
+                      scheduleDragExpand(node);
+                    }
+                  }}
+                  onMouseLeave={() => {
+                    handleTreeNodeMouseLeave(node.id);
+                    if (dragPayload && hoverTargetKey === targetKey) {
+                      clearDragExpandTimer();
+                      onDragHoverTarget?.(null);
+                    }
+                  }}
+                  onMouseUp={() => {
+                    if (dragPayload) {
+                      clearDragExpandTimer();
+                      onDropOnTarget?.(node.id);
+                    }
+                  }}
                   onBlur={() => handleTreeNodeBlur(node.id)}
                   onKeyDown={(event) => {
                     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -370,8 +457,12 @@ export function LibrarySidebar({
                     padding: "6px 8px",
                     textAlign: "left",
                     cursor: "pointer",
-                    background:
-                      currentFolderId === null ? "var(--mantine-color-blue-light)" : undefined,
+                    outline: isDragHovered ? "2px solid var(--mantine-color-blue-6)" : undefined,
+                    background: isDragHovered
+                      ? "var(--mantine-color-blue-light)"
+                      : currentFolderId === null
+                        ? "var(--mantine-color-blue-light)"
+                        : undefined,
                   }}
                 >
                   <Group gap="xs" wrap="nowrap">
@@ -401,14 +492,39 @@ export function LibrarySidebar({
           ) : (
             <UnstyledButton
               role="treeitem"
+              data-drop-target-key={targetKey}
+              data-drop-folder-id={node.id}
+              data-drop-label={node.name}
               aria-label={node.name}
               aria-level={depth + 1}
               aria-expanded={node.hasChildren ? isExpanded : undefined}
               aria-selected={currentFolderId === node.id}
               onClick={() => onNavigate(node.id)}
               onFocus={() => handleTreeNodeFocus(node)}
-              onMouseEnter={() => handleTreeNodeMouseEnter(node)}
-              onMouseLeave={() => handleTreeNodeMouseLeave(node.id)}
+              onMouseEnter={() => {
+                handleTreeNodeMouseEnter(node);
+                if (dragPayload) {
+                  onDragHoverTarget?.({
+                    key: targetKey,
+                    folderId: node.id,
+                    label: node.name,
+                  });
+                  scheduleDragExpand(node);
+                }
+              }}
+              onMouseLeave={() => {
+                handleTreeNodeMouseLeave(node.id);
+                if (dragPayload && hoverTargetKey === targetKey) {
+                  clearDragExpandTimer();
+                  onDragHoverTarget?.(null);
+                }
+              }}
+              onMouseUp={() => {
+                if (dragPayload) {
+                  clearDragExpandTimer();
+                  onDropOnTarget?.(node.id);
+                }
+              }}
               onBlur={() => handleTreeNodeBlur(node.id)}
               onKeyDown={(event) => handleTreeItemKeyDown(event, node)}
               ref={(element) => {
@@ -424,8 +540,12 @@ export function LibrarySidebar({
                 padding: "6px 8px",
                 textAlign: "left",
                 cursor: "pointer",
-                background:
-                  currentFolderId === node.id ? "var(--mantine-color-blue-light)" : undefined,
+                outline: isDragHovered ? "2px solid var(--mantine-color-blue-6)" : undefined,
+                background: isDragHovered
+                  ? "var(--mantine-color-blue-light)"
+                  : currentFolderId === node.id
+                    ? "var(--mantine-color-blue-light)"
+                    : undefined,
               }}
             >
               <Group gap="xs" wrap="nowrap">
@@ -501,9 +621,39 @@ export function LibrarySidebar({
       )}
       <Box mt="auto" pt="sm">
         <UnstyledButton
+          data-drop-target-key="trash"
+          data-drop-trash="true"
+          data-drop-label="Trash"
           onClick={onOpenTrash}
+          onMouseEnter={() => {
+            if (dragPayload) {
+              onDragHoverTarget?.({
+                key: "trash",
+                folderId: null,
+                label: "Trash",
+                isTrashTarget: true,
+              });
+            }
+          }}
+          onMouseLeave={() => {
+            if (dragPayload && isOverTrash) {
+              onDragHoverTarget?.(null);
+            }
+          }}
+          onMouseUp={() => {
+            if (dragPayload) {
+              onDropOnTarget?.(null, { isTrashTarget: true });
+            }
+          }}
           aria-label={`Trash${trashCountQuery.data ? `, ${trashCountQuery.data} batches` : ""}`}
-          style={{ width: "100%", borderRadius: 4, padding: "8px 12px", textAlign: "left" }}
+          style={{
+            width: "100%",
+            borderRadius: 4,
+            padding: "8px 12px",
+            textAlign: "left",
+            outline: isOverTrash ? "2px solid var(--mantine-color-red-6)" : undefined,
+            background: isOverTrash ? "var(--mantine-color-red-light)" : undefined,
+          }}
         >
           <Group gap="xs" justify="space-between">
             <Group gap="xs">
