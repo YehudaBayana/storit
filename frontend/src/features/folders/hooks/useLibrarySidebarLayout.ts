@@ -34,10 +34,7 @@ function parseSidebarWidth(rawValue: string | null): number {
 /** Manage desktop sidebar width resizing (persisted per user) and mobile drawer visibility. */
 export function useLibrarySidebarLayout(userId: string | null) {
   const storageKey = `storit-library-sidebar-width:${userId ?? "default"}`;
-  const getWidthSnapshot = useCallback(
-    () => window.localStorage.getItem(storageKey),
-    [storageKey],
-  );
+  const getWidthSnapshot = useCallback(() => window.localStorage.getItem(storageKey), [storageKey]);
   const storedWidth = useSyncExternalStore(
     subscribeToSidebarWidth,
     getWidthSnapshot,

@@ -104,6 +104,7 @@ export function LibraryItemCollection({
       scrollElement.scrollTop
     );
   })();
+  // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: isVirtualized ? rowCount : 0,
     getScrollElement: () => scrollElementRef.current,

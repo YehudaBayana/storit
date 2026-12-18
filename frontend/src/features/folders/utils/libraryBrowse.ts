@@ -26,7 +26,9 @@ export function getLibraryGridColumnCount(collectionWidth: number): number {
   if (collectionWidth <= 0) return 1;
   return Math.max(
     1,
-    Math.floor((collectionWidth + LIBRARY_GRID_GAP) / (LIBRARY_GRID_COLUMN_MIN_WIDTH + LIBRARY_GRID_GAP)),
+    Math.floor(
+      (collectionWidth + LIBRARY_GRID_GAP) / (LIBRARY_GRID_COLUMN_MIN_WIDTH + LIBRARY_GRID_GAP),
+    ),
   );
 }
 
@@ -50,8 +52,8 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
 export function hasOpenMenuOrDialog(): boolean {
   return Boolean(
     document.activeElement?.closest("[role='menu']") ||
-      document.querySelector("[role='dialog'][aria-modal='true']") ||
-      document.querySelector("[data-expanded='true']"),
+    document.querySelector("[role='dialog'][aria-modal='true']") ||
+    document.querySelector("[data-expanded='true']"),
   );
 }
 

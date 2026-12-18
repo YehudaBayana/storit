@@ -58,7 +58,13 @@ export function useLibraryNavigation({
       window.sessionStorage.setItem(pendingRootCreateStorageKey, rootFolderId);
       navigateToFolder(null);
     },
-    [folderId, navigateToFolder, onBeforeNavigate, onPendingRootCreate, pendingRootCreateStorageKey],
+    [
+      folderId,
+      navigateToFolder,
+      onBeforeNavigate,
+      onPendingRootCreate,
+      pendingRootCreateStorageKey,
+    ],
   );
 
   const openItem = useCallback(

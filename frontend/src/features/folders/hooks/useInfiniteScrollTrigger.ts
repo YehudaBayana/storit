@@ -18,12 +18,7 @@ export function useInfiniteScrollTrigger({
   useEffect(() => {
     const sentinel = sentinelRef.current;
     const scrollElement = scrollElementRef.current;
-    if (
-      !sentinel ||
-      !scrollElement ||
-      !enabled ||
-      typeof IntersectionObserver === "undefined"
-    ) {
+    if (!sentinel || !scrollElement || !enabled || typeof IntersectionObserver === "undefined") {
       return;
     }
 
