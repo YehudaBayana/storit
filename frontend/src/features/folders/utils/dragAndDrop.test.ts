@@ -1,4 +1,10 @@
-import { LIBRARY_DRAG_MIME, buildLibraryDragPayload, canDropLibraryItems } from "./dragAndDrop";
+import {
+  LIBRARY_DRAG_MIME,
+  buildLibraryDragPayload,
+  canDropLibraryItems,
+  computeEdgeAutoScrollDelta,
+  validateLibraryDrop,
+} from "./dragAndDrop";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 
 function makeItem(
@@ -48,5 +54,53 @@ describe("dragAndDrop utilities", () => {
     expect(canDropLibraryItems(payload, "a", "folder-1")).toBe(false);
     expect(canDropLibraryItems(payload, "folder-1", "folder-1")).toBe(false);
     expect(canDropLibraryItems(payload, "folder-2", "folder-1")).toBe(true);
+  });
+
+  it("rejects descendants, depth overflow, and capacity overflow with reasons", () => {
+    const payload = {
+      sourceFolderId: "folder-1",
+      items: [{ id: "a", item_type: "folder" as const, version: 1, name: "a" }],
+    };
+    expect(
+      validateLibraryDrop(payload, "sub-1", "folder-1", {
+        descendantFolderIds: new Set(["sub-1"]),
+      }),
+    ).toEqual({
+      allowed: false,
+      reason: "Cannot move a folder into one of its subfolders.",
+    });
+
+    expect(
+      validateLibraryDrop(payload, "folder-2", "folder-1", {
+        maxDepth: 5,
+        targetDepth: 5,
+      }),
+    ).toEqual({
+      allowed: false,
+      reason: "Target folder exceeds maximum folder depth.",
+    });
+
+    expect(
+      validateLibraryDrop(payload, "folder-2", "folder-1", {
+        maxCapacity: 10,
+        targetChildCount: 10,
+      }),
+    ).toEqual({
+      allowed: false,
+      reason: "Target folder is at capacity.",
+    });
+
+    expect(
+      validateLibraryDrop(payload, null, "folder-1", {
+        isTrashTarget: true,
+      }),
+    ).toEqual({ allowed: true });
+  });
+
+  it("computes proportional edge auto-scroll deltas", () => {
+    const rect = { top: 100, bottom: 500 };
+    expect(computeEdgeAutoScrollDelta(250, rect)).toBe(0);
+    expect(computeEdgeAutoScrollDelta(104, rect)).toBeLessThan(0);
+    expect(computeEdgeAutoScrollDelta(496, rect)).toBeGreaterThan(0);
   });
 });

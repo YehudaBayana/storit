@@ -99,7 +99,7 @@ Spec Phase 4 (Polish/accessibility and performance), media size metadata/sort,
 folder child counts / media duration & thumbnail fallback, and global/server-side
 search are complete; remaining spec details remain queued below.
 
-Next action: free host port `5432` and run `yarn test-server` plus `cd frontend && yarn verify`
+Next action: wire pointer/HTML5 drag-and-drop drop targets (sidebar tree, breadcrumbs, trash, folder cards/rows) with 5px/150ms threshold, stacked drag preview, 300ms hover label, 600ms sidebar auto-expand, and 48px edge auto-scroll in `LibraryView`, then run `yarn test-server` and `cd frontend && yarn verify`.
 to confirm integration/build checks, then implement desktop drag-and-drop in `/library`.
 
 ## Agent method
