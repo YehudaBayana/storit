@@ -71,6 +71,8 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   `loadChildren` and `toggleExpanded` in `LibrarySidebar` to clear the
   `react-hooks/exhaustive-deps` warning; aligned `LibraryDragAndDrop.test.tsx`
   with `validateLibraryDrop` (Trash accepts non-empty payloads).
+​- Details panel (`LibraryItemDetailsDrawer`): **implemented** (pending full
+  verification run after wiring `LibraryView.tsx`).
 
 ## Risks and verification
 
@@ -78,7 +80,7 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   integration packages pass).
 ​- `cd frontend && yarn verify` passes lint (0 errors, 0 warnings), format check,
   typecheck, Jest (18 suites / 77 tests), and `next build`.
-​- Remaining unimplemented spec details: marquee selection and a Details panel.
+​- Remaining unimplemented spec details: marquee selection (P1).
 ​- Undo rename/move checks server versions; undoing folder creation first verifies
   that the folder is still empty. Undo failures are surfaced to the user.
 ​- Historical risk remains: migration 000012 creates unused `folders_v2`, and its
@@ -94,7 +96,8 @@ Spec Phase 4 (Polish/accessibility and performance), media size metadata/sort,
 folder child counts / media duration & thumbnail fallback, and global/server-side
 search are complete; remaining spec details remain queued below.
 
-Next action: implement marquee selection or the Details panel, then re-run
+Next action: wire `detailsItem` state, `Details` menu item, and `<LibraryItemDetailsDrawer>`
+in `frontend/src/features/folders/components/LibraryView.tsx`, then run
 `yarn test-server` and `cd frontend && yarn verify`.
 
 ## Agent method
@@ -104,4 +107,3 @@ Read this file first; then only the next phase's relevant spec sections and
 commands, then record verified outcomes, blockers, and one next action.
 
 ## Paste-ready continuation prompt
-

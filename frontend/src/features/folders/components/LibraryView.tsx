@@ -41,6 +41,7 @@ import { useFolderUndo } from "../hooks/useFolderUndo";
 import { useLibrarySearchState } from "../hooks/useLibrarySearchState";
 import { useLibrarySelection } from "../hooks/useLibrarySelection";
 import { useLibrarySelectionShortcuts } from "../hooks/useLibrarySelectionShortcuts";
+import { LibraryItemDetailsDrawer } from "./LibraryItemDetailsDrawer";
 import { LibraryMoveDialog } from "./LibraryMoveDialog";
 import { LibraryItemCollection, type LibraryFolderEditorState } from "./LibraryItemCollection";
 import { LibraryViewToolbar } from "./LibraryViewToolbar";
@@ -77,8 +78,9 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [folderEditor, setFolderEditor] = useState<LibraryFolderEditorState | null>(null);
   const [folderCreationParentId, setFolderCreationParentId] = useState<string | null>(null);
+  const [detailsItem, setDetailsItem] = useState<LibraryBrowseItem | null>(null);
   const [moveItem, setMoveItem] = useState<LibraryBrowseItem | null>(null);
-  const [cutItems, setCutItems] = useState<Map<string, LibraryBrowseItem>>(new Map());
+  const [cutItems, setCutItems] = useState<Map<string, LibraryBrowseItem>>(() => new Map());
   const [backgroundMenuOpened, setBackgroundMenuOpened] = useState(false);
   const [moveSelectionCount, setMoveSelectionCount] = useState(1);
   const [mutationName, setMutationName] = useState("");
@@ -977,6 +979,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         <Menu.Item onClick={() => openItem(item)}>
           {item.item_type === "folder" ? "Open" : "Play"}
         </Menu.Item>
+        <Menu.Item onClick={() => setDetailsItem(item)}>Details</Menu.Item>
         {item.item_type === "folder" && (
           <Menu.Item
             onClick={() => {
@@ -1383,6 +1386,11 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       >
         {sidebar}
       </Drawer>
+      <LibraryItemDetailsDrawer
+        item={detailsItem}
+        fallbackPathLabel={currentPath.map((folder) => folder.name).join(" / ") || "My Library"}
+        onClose={() => setDetailsItem(null)}
+      />
       <LibraryMoveDialog
         key={currentUserId ?? "anonymous"}
         userId={currentUserId}
