@@ -1,37 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, Group, Menu, Skeleton, Stack, Text } from "@mantine/core";
-import { useMediaQuery } from "@mantine/hooks";
-import { useRouter } from "next/navigation";
 import { FiRefreshCw } from "react-icons/fi";
-import { ApiError } from "@/core/http/ApiError";
-import { useGetCurrentUser } from "@/features/auth/query/useAuth";
-import { useToastStore } from "@/store/useToastStore";
-import { useBatchMoveItems } from "../query/useFolders";
-import {
-  useCreateLibraryFolder,
-  useLibraryContents,
-  useLibraryCapabilities,
-  useLibraryFolderPath,
-  useLibraryFolderTree,
-  useLibrarySearch,
-  useMoveLibraryFolder,
-  useRenameLibraryFolder,
-} from "../query/useLibraryBrowse";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
-import { useFolderUndo } from "../hooks/useFolderUndo";
-import { useLibrarySearchState } from "../hooks/useLibrarySearchState";
-import { useLibrarySelection } from "../hooks/useLibrarySelection";
-import { useLibrarySelectionShortcuts } from "../hooks/useLibrarySelectionShortcuts";
-import { useLibraryPreferences } from "../hooks/useLibraryPreferences";
-import { useLibraryKeyboardNav } from "../hooks/useLibraryKeyboardNav";
-import { useLibraryFolderEditor } from "../hooks/useLibraryFolderEditor";
-import { useLibraryMoveWorkflow } from "../hooks/useLibraryMoveWorkflow";
-import { useLibraryTrashActions } from "../hooks/useLibraryTrashActions";
-import { useLibraryInfiniteScroll } from "../hooks/useLibraryInfiniteScroll";
-import { useLibraryViewShortcuts } from "../hooks/useLibraryViewShortcuts";
-import { filterAndSortLibraryItems, getServerSort } from "../utils/libraryBrowse";
+import { useLibraryViewController } from "../hooks/useLibraryViewController";
 import { LibrarySidebarShell } from "./LibrarySidebarShell";
 import { LibrarySelectionBar } from "./LibrarySelectionBar";
 import { LibraryItemDetailsDrawer } from "./LibraryItemDetailsDrawer";
@@ -45,182 +17,8 @@ interface LibraryViewProps {
   folderId: string | null;
 }
 
-function isNotFound(error: unknown) {
-  return error instanceof ApiError && error.status === 404;
-}
-
 export function LibraryView({ folderId }: LibraryViewProps) {
-  const router = useRouter();
-  const currentUserQuery = useGetCurrentUser();
-  const currentUserId = currentUserQuery.data?.user.id ?? null;
-  const registerUndo = useFolderUndo(currentUserId ?? null);
-  const isMobile = useMediaQuery("(max-width: 48em)");
-  const { preferences, updatePreferences, lastFolderKey } = useLibraryPreferences(
-    currentUserId ?? undefined,
-  );
-
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [detailsItem, setDetailsItem] = useState<LibraryBrowseItem | null>(null);
-  const [backgroundMenuOpened, setBackgroundMenuOpened] = useState(false);
-
-  const libraryCollectionRef = useRef<HTMLElement | null>(null);
-  const loadMoreRef = useRef<HTMLDivElement | null>(null);
-  const libraryHeadingRef = useRef<HTMLElement | null>(null);
-  const restoredInitialFolder = useRef(false);
-
-  const serverSort = getServerSort(preferences.sortOption);
-  const pathQuery = useLibraryFolderPath(folderId, currentUserId ?? undefined);
-  const capabilitiesQuery = useLibraryCapabilities(currentUserId ?? undefined);
-  const contentsQuery = useLibraryContents(
-    folderId ?? "root",
-    serverSort.sort,
-    serverSort.direction,
-    currentUserId ?? undefined,
-  );
-
-  const {
-    searchValue,
-    debouncedSearchValue,
-    trimmedDebouncedSearch,
-    searchScope,
-    isGlobalSearchTooShort,
-    isServerSearchActive,
-    setSearchValue,
-    setSearchScope,
-    clearSearch,
-  } = useLibrarySearchState(folderId, Boolean(contentsQuery.hasNextPage));
-
-  const searchQuery = useLibrarySearch(
-    trimmedDebouncedSearch,
-    searchScope,
-    folderId ?? "root",
-    serverSort.sort,
-    serverSort.direction,
-    isServerSearchActive,
-    currentUserId ?? undefined,
-  );
-
-  const createFolderMutation = useCreateLibraryFolder();
-  const renameFolderMutation = useRenameLibraryFolder();
-  const moveLibraryItemMutation = useMoveLibraryFolder();
-  const batchMoveMutation = useBatchMoveItems();
-  const showErrorToast = useToastStore((state) => state.error);
-
-  const navigateToFolder = useCallback(
-    (targetFolderId: string | null) => {
-      setMobileSidebarOpen(false);
-      router.push(
-        targetFolderId ? `/library/folders/${encodeURIComponent(targetFolderId)}` : "/library",
-      );
-    },
-    [router],
-  );
-
-  const openItem = useCallback(
-    (item: LibraryBrowseItem) => {
-      if (item.item_type === "folder") {
-        navigateToFolder(item.id);
-        return;
-      }
-      router.push(`/videos/${encodeURIComponent(item.id)}`);
-    },
-    [navigateToFolder, router],
-  );
-
-  useEffect(() => {
-    if (!backgroundMenuOpened) return;
-    const closeBackgroundMenu = () => setBackgroundMenuOpened(false);
-    window.addEventListener("scroll", closeBackgroundMenu, true);
-    window.addEventListener("resize", closeBackgroundMenu);
-    window.addEventListener("blur", closeBackgroundMenu);
-    return () => {
-      window.removeEventListener("scroll", closeBackgroundMenu, true);
-      window.removeEventListener("resize", closeBackgroundMenu);
-      window.removeEventListener("blur", closeBackgroundMenu);
-    };
-  }, [backgroundMenuOpened]);
-
-  useEffect(() => {
-    if (currentUserQuery.isLoading || restoredInitialFolder.current) return;
-    restoredInitialFolder.current = true;
-    if (folderId) return;
-    const lastFolderId = window.localStorage.getItem(lastFolderKey);
-    if (lastFolderId) router.replace(`/library/folders/${encodeURIComponent(lastFolderId)}`);
-  }, [currentUserQuery.isLoading, folderId, lastFolderKey, router]);
-
-  useEffect(() => {
-    if (folderId) window.localStorage.setItem(lastFolderKey, folderId);
-  }, [folderId, lastFolderKey]);
-
-  const currentPath = useMemo(() => pathQuery.data ?? [], [pathQuery.data]);
-  const breadcrumbs = useMemo(
-    () =>
-      currentPath.length
-        ? [
-            { id: null, name: currentPath[0].name },
-            ...currentPath.slice(1).map((folder) => ({ id: folder.id, name: folder.name })),
-          ]
-        : [{ id: null, name: "My Library" }],
-    [currentPath],
-  );
-  const visibleBreadcrumbs = useMemo(
-    () =>
-      breadcrumbs.length > 4
-        ? [breadcrumbs[0], { id: "__collapsed", name: "..." }, ...breadcrumbs.slice(-2)]
-        : breadcrumbs,
-    [breadcrumbs],
-  );
-  const currentFolderName = breadcrumbs[breadcrumbs.length - 1]?.name ?? "Folders";
-
-  const activeContentQuery = isServerSearchActive ? searchQuery : contentsQuery;
-  const loadedItems = useMemo(
-    () => contentsQuery.data?.pages.flatMap((page) => page.data) ?? [],
-    [contentsQuery.data],
-  );
-  const searchLoadedItems = useMemo(
-    () => searchQuery.data?.pages.flatMap((page) => page.data) ?? [],
-    [searchQuery.data],
-  );
-  const activeSourceItems = useMemo(
-    () => (isGlobalSearchTooShort ? [] : isServerSearchActive ? searchLoadedItems : loadedItems),
-    [isGlobalSearchTooShort, isServerSearchActive, loadedItems, searchLoadedItems],
-  );
-  const visibleItems = useMemo(
-    () =>
-      isGlobalSearchTooShort
-        ? []
-        : filterAndSortLibraryItems(
-            activeSourceItems,
-            isServerSearchActive ? "" : debouncedSearchValue,
-            preferences.sortOption,
-            preferences.foldersFirst,
-          ),
-    [
-      activeSourceItems,
-      debouncedSearchValue,
-      isGlobalSearchTooShort,
-      isServerSearchActive,
-      preferences.foldersFirst,
-      preferences.sortOption,
-    ],
-  );
-
-  const refetchFolderData = useCallback(() => {
-    void pathQuery.refetch();
-    void contentsQuery.refetch();
-  }, [contentsQuery, pathQuery]);
-
-  const focusLibraryItem = useCallback((itemId: string) => {
-    const escapedId =
-      typeof CSS !== "undefined" && typeof CSS.escape === "function"
-        ? CSS.escape(itemId)
-        : itemId.replaceAll('"', '\\"');
-    const target = libraryCollectionRef.current?.querySelector<HTMLElement>(
-      `[data-library-item-id="${escapedId}"]`,
-    );
-    target?.focus();
-  }, []);
-
+  const ctrl = useLibraryViewController(folderId);
   const {
     folderEditor,
     mutationName,
@@ -230,309 +28,105 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     updateFolderName,
     submitCreateFolder,
     submitRenameFolder,
-  } = useLibraryFolderEditor({
-    folderId,
-    currentPath,
-    maxNameLength: capabilitiesQuery.data?.maxNameLength,
-    createFolderMutation,
-    renameFolderMutation,
-    batchTrashMutation: { mutateAsync: async () => undefined },
-    registerUndo,
-    refetchFolderData,
-    showErrorToast,
-    focusLibraryItem,
-    itemsVersionKey: activeSourceItems.length,
-  });
-
-  const pendingFolder = useMemo<LibraryBrowseItem | null>(() => {
-    if (folderEditor?.kind !== "create") return null;
-    const now = new Date().toISOString();
-    return {
-      id: "__creating_folder__",
-      item_type: "folder",
-      name: mutationName,
-      folder_id: currentPath.at(-1)?.id ?? null,
-      version: 0,
-      child_count: 0,
-      created_at: now,
-      updated_at: now,
-    };
-  }, [currentPath, folderEditor, mutationName]);
-  const visibleItemsWithPendingFolder = useMemo(
-    () => (pendingFolder ? [pendingFolder, ...visibleItems] : visibleItems),
-    [pendingFolder, visibleItems],
-  );
-
-  const totalItems = isGlobalSearchTooShort
-    ? 0
-    : (activeContentQuery.data?.pages[0]?.meta.totalEstimate ?? 0);
-  const { fetchNextPage, hasNextPage } = activeContentQuery;
-
+  } = ctrl.folderEditorState;
   const {
-    focusedItemId,
-    activeFocusedItemId,
-    focusAnnouncement,
-    setFocusAnnouncement,
-    setItemRef,
-    registerVirtualFocus,
-    queueFocusRestore,
-    handleItemFocus,
-    handleItemKeyDown,
-  } = useLibraryKeyboardNav({
-    items: visibleItemsWithPendingFolder,
-    currentFolderName,
-    viewMode: preferences.viewMode,
-    isEditingFolder: folderEditor !== null,
-    scrollElementRef: libraryCollectionRef,
-    headingRef: libraryHeadingRef,
-    onOpenItem: openItem,
-    onStartRenameFolder: startRenameFolder,
-  });
-
-  const {
-    selectedItemIds,
-    setSelectedItemIds,
-    setSelectionAnchorId,
-    isSelectionMode,
-    setIsSelectionMode,
-    clearSelection,
-    toggleSelectionMode,
-    selectItem: handleSelectItem,
-    selectContextItem: handleItemContextMenu,
-  } = useLibrarySelection({
-    items: visibleItemsWithPendingFolder,
-    folderId,
-    isMobile,
-    onOpen: openItem,
-    onSelectionChange: (selection) =>
-      setFocusAnnouncement(
-        selection.size > 0
-          ? totalItems > 100 && selection.size === 100
-            ? "Selected 100 of the available items. Batch actions are limited to 100 items."
-            : `${selection.size} selected.`
-          : "Selection cleared.",
-      ),
-    onLimitReached: () =>
-      setFocusAnnouncement(
-        "Selected 100 of the available items. Batch actions are limited to 100 items.",
-      ),
-  });
-
-  const selectedItems = useMemo(
-    () => activeSourceItems.filter((item) => selectedItemIds.has(item.id)),
-    [activeSourceItems, selectedItemIds],
-  );
-
-  const isNotFoundState =
-    isNotFound(pathQuery.error) ||
-    isNotFound(contentsQuery.error) ||
-    (isServerSearchActive && isNotFound(searchQuery.error));
-
-  useEffect(() => {
-    if (folderId && isNotFoundState) window.localStorage.removeItem(lastFolderKey);
-  }, [folderId, isNotFoundState, lastFolderKey]);
-
-  const selectAllItems = useCallback(async () => {
-    if (isGlobalSearchTooShort) return;
-    let allLoadedItems = activeSourceItems;
-    let hasMoreItems = hasNextPage;
-    const searchTermForClientFilter = isServerSearchActive ? "" : debouncedSearchValue;
-    let matchingItems = filterAndSortLibraryItems(
-      allLoadedItems,
-      searchTermForClientFilter,
-      preferences.sortOption,
-      preferences.foldersFirst,
-    );
-    while (matchingItems.length < 100 && hasMoreItems) {
-      const nextPage = await fetchNextPage();
-      if (nextPage.isError) {
-        showErrorToast(
-          nextPage.error instanceof Error
-            ? nextPage.error.message
-            : "Couldn't load the remaining items for Select All.",
-        );
-        break;
-      }
-      allLoadedItems = nextPage.data?.pages.flatMap((page) => page.data) ?? allLoadedItems;
-      hasMoreItems = nextPage.hasNextPage;
-      matchingItems = filterAndSortLibraryItems(
-        allLoadedItems,
-        searchTermForClientFilter,
-        preferences.sortOption,
-        preferences.foldersFirst,
-      );
-    }
-    const cappedItems = matchingItems.slice(0, 100);
-    setSelectedItemIds(new Set(cappedItems.map((item) => item.id)));
-    setSelectionAnchorId(cappedItems[0]?.id ?? null);
-  }, [
-    activeSourceItems,
-    debouncedSearchValue,
-    fetchNextPage,
-    hasNextPage,
-    isGlobalSearchTooShort,
-    isServerSearchActive,
-    preferences.foldersFirst,
-    preferences.sortOption,
-    setSelectedItemIds,
-    setSelectionAnchorId,
-    showErrorToast,
-  ]);
-
-  const moveTreeQuery = useLibraryFolderTree(undefined, 2, false, currentUserId ?? undefined);
-
-  const {
-    cutItems,
-    moveItem,
-    moveSelectionCount,
-    targetParentId,
-    destinationFolderName,
-    showDestinationFolderEditor,
-    setDestinationFolderName,
-    cutSelectedItems,
-    pasteCutItems,
-    openMoveDialog,
-    closeMoveDialog,
-    selectDestinationFolder,
-    openDestinationFolderEditor,
-    submitMoveItem,
-    createDestinationFolder,
-  } = useLibraryMoveWorkflow({
-    folderId,
-    selectedItemIds,
-    selectedItems,
-    setSelectedItemIds,
-    clearSelection,
-    moveTreeNodes: moveTreeQuery.data ?? [],
-    maxNameLength: capabilitiesQuery.data?.maxNameLength,
-    batchMoveMutation,
-    moveLibraryItemMutation,
-    createFolderMutation,
-    refetchMoveTree: () => {
-      void moveTreeQuery.refetch();
-    },
-    registerUndo,
-    showErrorToast,
-  });
-
-  const retryFolder = useCallback(() => {
-    void pathQuery.refetch();
-    void contentsQuery.refetch();
-    if (isServerSearchActive) void searchQuery.refetch();
-  }, [contentsQuery, isServerSearchActive, pathQuery, searchQuery]);
-
-  const hasContentError =
-    pathQuery.isError || (isServerSearchActive ? searchQuery.isError : contentsQuery.isError);
-
-  useLibraryInfiniteScroll({
-    sentinelRef: loadMoreRef,
-    scrollElementRef: libraryCollectionRef,
-    hasNextPage,
-    isFetchingNextPage: activeContentQuery.isFetchingNextPage,
-    isBlocked: pathQuery.isError || activeContentQuery.isError,
-    fetchNextPage,
-  });
-
-  const { trashLibraryItem, trashSelectedItems } = useLibraryTrashActions({
-    selectedItems,
-    clearSelection,
-    registerUndo,
-    showErrorToast,
-  });
-
-  useLibrarySelectionShortcuts({
-    selectedItems,
-    hasCutItems: cutItems.size > 0,
-    onTrashSelected: trashSelectedItems,
-    onCutSelected: cutSelectedItems,
-    onPaste: pasteCutItems,
-  });
-
-  useLibraryViewShortcuts({
-    items: visibleItemsWithPendingFolder,
-    focusedItemId,
-    selectedItems,
-    folderEditor,
-    moveItem,
-    onSelectAll: selectAllItems,
-    onClearSelection: clearSelection,
-    onSetSelectionMode: setIsSelectionMode,
-    onTrashItem: trashLibraryItem,
-    onOpenMoveDialog: openMoveDialog,
-  });
-
-  const isLoadingContent =
-    pathQuery.isLoading || (isServerSearchActive ? searchQuery.isLoading : contentsQuery.isLoading);
-  const pathLabel = currentPath.map((folder) => folder.name).join(" / ") || "My Library";
+    setLibraryCollectionElement,
+    loadMoreRef,
+    setLibraryHeadingElement,
+    backgroundMenuOpened,
+    setBackgroundMenuOpened,
+    detailsItem,
+    setDetailsItem,
+    currentUserId,
+    pathLabel,
+    moveTreeNodes,
+    capabilities,
+    isMoveTreeLoading,
+    hasMoveTreeError,
+    refetchMoveTreeAndCapabilities,
+    isCreatePending,
+    isMovePending,
+    moveWorkflow,
+  } = ctrl;
+  const hasCutItems = moveWorkflow.cutItems.size > 0;
+  const moveItem = moveWorkflow.moveItem;
+  const moveSelectionCount = moveWorkflow.moveSelectionCount;
+  const targetParentId = moveWorkflow.targetParentId;
+  const destinationFolderName = moveWorkflow.destinationFolderName;
+  const showDestinationFolderEditor = moveWorkflow.showDestinationFolderEditor;
+  const submitMoveItem = moveWorkflow.submitMoveItem;
+  const closeMoveDialog = moveWorkflow.closeMoveDialog;
+  const selectDestinationFolder = moveWorkflow.selectDestinationFolder;
+  const setDestinationFolderName = moveWorkflow.setDestinationFolderName;
+  const createDestinationFolder = moveWorkflow.createDestinationFolder;
+  const openDestinationFolderEditor = moveWorkflow.openDestinationFolderEditor;
 
   const renderItemContextMenu = (item: LibraryBrowseItem) => (
     <LibraryItemContextMenuItems
       item={item}
-      selectedItemIds={selectedItemIds}
-      selectedItems={selectedItems}
-      onOpen={openItem}
+      selectedItemIds={ctrl.selectionState.selectedItemIds}
+      selectedItems={ctrl.selectedItems}
+      onOpen={ctrl.openItem}
       onDetails={setDetailsItem}
       onRename={(target) => {
-        queueFocusRestore(target.id);
+        ctrl.keyboardNav.queueFocusRestore(target.id);
         startRenameFolder(target);
       }}
-      onMove={openMoveDialog}
-      onCut={cutSelectedItems}
-      onTrash={(target) => void trashLibraryItem(target)}
-      onTrashSelected={() => void trashSelectedItems()}
-      onClearSelection={clearSelection}
+      onMove={moveWorkflow.openMoveDialog}
+      onCut={moveWorkflow.cutSelectedItems}
+      onTrash={(target) => void ctrl.trashActions.trashLibraryItem(target)}
+      onTrashSelected={() => void ctrl.trashActions.trashSelectedItems()}
+      onClearSelection={ctrl.selectionState.clearSelection}
     />
   );
 
   return (
     <Group gap={0} align="stretch" h="100%" wrap="nowrap" style={{ minHeight: 0 }}>
       <LibrarySidebarShell
-        userId={currentUserId ?? null}
+        userId={currentUserId}
         currentFolderId={folderId}
-        currentPathIds={currentPath.map((folder) => folder.id)}
-        isMobile={Boolean(isMobile)}
-        mobileSidebarOpen={mobileSidebarOpen}
-        onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
-        onNavigate={navigateToFolder}
+        currentPathIds={ctrl.currentPath.map((folder) => folder.id)}
+        isMobile={ctrl.isMobile}
+        mobileSidebarOpen={ctrl.mobileSidebarOpen}
+        onCloseMobileSidebar={() => ctrl.setMobileSidebarOpen(false)}
+        onNavigate={ctrl.navigateToFolder}
         onOpenTrash={() => {
-          setMobileSidebarOpen(false);
-          router.push("/folders?trash=true");
+          ctrl.setMobileSidebarOpen(false);
+          ctrl.router.push("/folders?trash=true");
         }}
         onCreateFolderInsideRoot={(rootFolderId) => {
-          navigateToFolder(null);
+          ctrl.navigateToFolder(null);
           startCreateFolder(rootFolderId);
         }}
       />
 
       <Stack
-        ref={(element) => {
-          libraryCollectionRef.current = element;
-        }}
+        ref={setLibraryCollectionElement}
         gap={0}
         style={{ flex: 1, minWidth: 0, overflow: "auto" }}
       >
         <LibraryViewToolbar
-          breadcrumbs={visibleBreadcrumbs}
-          isMobile={isMobile}
-          isSelectionMode={isSelectionMode}
-          searchValue={searchValue}
-          searchScope={searchScope}
-          preferences={preferences}
-          onNavigate={navigateToFolder}
-          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-          onToggleSelectionMode={toggleSelectionMode}
+          breadcrumbs={ctrl.visibleBreadcrumbs}
+          isMobile={ctrl.isMobile}
+          isSelectionMode={ctrl.selectionState.isSelectionMode}
+          searchValue={ctrl.searchValue}
+          searchScope={ctrl.searchScope}
+          preferences={ctrl.preferences}
+          onNavigate={ctrl.navigateToFolder}
+          onOpenMobileSidebar={() => ctrl.setMobileSidebarOpen(true)}
+          onToggleSelectionMode={ctrl.selectionState.toggleSelectionMode}
           onStartCreateFolder={startCreateFolder}
-          onSearchChange={setSearchValue}
-          onSearchScopeChange={setSearchScope}
-          onClearSearch={clearSearch}
+          onSearchChange={ctrl.setSearchValue}
+          onSearchScopeChange={ctrl.setSearchScope}
+          onClearSearch={ctrl.clearSearch}
           onSortChange={(sortOption) =>
-            updatePreferences((current) => ({ ...current, sortOption }))
+            ctrl.updatePreferences((current) => ({ ...current, sortOption }))
           }
           onToggleFoldersFirst={(foldersFirst) =>
-            updatePreferences((current) => ({ ...current, foldersFirst }))
+            ctrl.updatePreferences((current) => ({ ...current, foldersFirst }))
           }
           onViewModeChange={(viewMode) =>
-            updatePreferences((current) => ({ ...current, viewMode }))
+            ctrl.updatePreferences((current) => ({ ...current, viewMode }))
           }
         />
 
@@ -552,10 +146,10 @@ export function LibraryView({ folderId }: LibraryViewProps) {
               px="md"
               pb="md"
               onClick={(event) => {
-                if (event.target === event.currentTarget) clearSelection();
+                if (event.target === event.currentTarget) ctrl.selectionState.clearSelection();
               }}
               onContextMenu={() => {
-                clearSelection();
+                ctrl.selectionState.clearSelection();
               }}
               style={{ flex: 1 }}
             >
@@ -563,19 +157,17 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                 <Box
                   component="h1"
                   tabIndex={-1}
-                  ref={(element) => {
-                    libraryHeadingRef.current = element;
-                  }}
+                  ref={setLibraryHeadingElement}
                   style={{ margin: 0, fontSize: "var(--mantine-font-size-md)" }}
                 >
-                  {isServerSearchActive && searchScope === "all"
-                    ? `Search results for "${trimmedDebouncedSearch}"`
-                    : currentFolderName}
+                  {ctrl.isServerSearchActive && ctrl.searchScope === "all"
+                    ? `Search results for "${ctrl.trimmedDebouncedSearch}"`
+                    : ctrl.currentFolderName}
                 </Box>
                 <Text size="sm" c="dimmed">
-                  {totalItems} {totalItems === 1 ? "item" : "items"}
+                  {ctrl.totalItems} {ctrl.totalItems === 1 ? "item" : "items"}
                 </Text>
-                {activeContentQuery.isFetchingNextPage && (
+                {ctrl.isFetchingNextPage && (
                   <Text size="xs" c="dimmed">
                     Loading more...
                   </Text>
@@ -583,18 +175,18 @@ export function LibraryView({ folderId }: LibraryViewProps) {
               </Group>
 
               <LibrarySelectionBar
-                selectedCount={selectedItemIds.size}
-                totalItems={totalItems}
-                isMobile={Boolean(isMobile)}
-                canActOnSelection={selectedItems.length > 0}
+                selectedCount={ctrl.selectionState.selectedItemIds.size}
+                totalItems={ctrl.totalItems}
+                isMobile={ctrl.isMobile}
+                canActOnSelection={ctrl.selectedItems.length > 0}
                 onMoveSelected={() => {
-                  const firstSelected = selectedItems[0];
-                  if (firstSelected) openMoveDialog(firstSelected);
+                  const firstSelected = ctrl.selectedItems[0];
+                  if (firstSelected) moveWorkflow.openMoveDialog(firstSelected);
                 }}
-                onTrashSelected={() => void trashSelectedItems()}
+                onTrashSelected={() => void ctrl.trashActions.trashSelectedItems()}
                 onClearSelection={() => {
-                  clearSelection();
-                  setIsSelectionMode(false);
+                  ctrl.selectionState.clearSelection();
+                  ctrl.selectionState.setIsSelectionMode(false);
                 }}
               />
 
@@ -614,63 +206,66 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                   border: 0,
                 }}
               >
-                {focusAnnouncement}
+                {ctrl.keyboardNav.focusAnnouncement}
               </Text>
 
-              {isNotFoundState ? (
+              {ctrl.isNotFoundState ? (
                 <Stack align="center" gap="sm" py="xl">
                   <Text fw={600}>Folder not found</Text>
                   <Text size="sm" c="dimmed">
                     This folder is unavailable.
                   </Text>
-                  <Button variant="light" onClick={() => navigateToFolder(null)}>
+                  <Button variant="light" onClick={() => ctrl.navigateToFolder(null)}>
                     Go to My Library
                   </Button>
                 </Stack>
-              ) : isLoadingContent ? (
+              ) : ctrl.isLoadingContent ? (
                 <Stack gap="sm">
                   <Skeleton h={38} />
                   <Skeleton h={38} />
                   <Skeleton h={38} />
                 </Stack>
-              ) : hasContentError ? (
+              ) : ctrl.hasContentError ? (
                 <Stack align="center" gap="sm" py="xl">
-                  <Text fw={600}>Couldn&apos;t load {currentFolderName.toLocaleLowerCase()}.</Text>
+                  <Text fw={600}>
+                    Couldn&apos;t load {ctrl.currentFolderName.toLocaleLowerCase()}.
+                  </Text>
                   <Text size="sm" c="dimmed">
                     Check your connection and try again.
                   </Text>
                   <Button
                     leftSection={<FiRefreshCw size={15} />}
                     variant="light"
-                    onClick={retryFolder}
+                    onClick={ctrl.retryFolder}
                   >
                     Retry
                   </Button>
                 </Stack>
-              ) : visibleItems.length === 0 && !pendingFolder ? (
+              ) : ctrl.visibleItems.length === 0 && !ctrl.pendingFolder ? (
                 <Stack align="center" gap="xs" py="xl">
-                  {isGlobalSearchTooShort ? (
+                  {ctrl.isGlobalSearchTooShort ? (
                     <>
                       <Text fw={600}>Enter at least 2 characters</Text>
                       <Text size="sm" c="dimmed">
                         Search all folders requires at least 2 characters.
                       </Text>
-                      <Button variant="light" onClick={clearSearch}>
+                      <Button variant="light" onClick={ctrl.clearSearch}>
                         Clear search
                       </Button>
                     </>
-                  ) : trimmedDebouncedSearch ? (
+                  ) : ctrl.trimmedDebouncedSearch ? (
                     <>
-                      <Text fw={600}>{`No results for '${trimmedDebouncedSearch}'`}</Text>
+                      <Text fw={600}>{`No results for '${ctrl.trimmedDebouncedSearch}'`}</Text>
                       <Group gap="xs">
-                        <Button variant="light" onClick={clearSearch}>
+                        <Button variant="light" onClick={ctrl.clearSearch}>
                           Clear search
                         </Button>
-                        {searchScope === "current" && trimmedDebouncedSearch.length >= 2 && (
-                          <Button variant="default" onClick={() => setSearchScope("all")}>
-                            Search all folders
-                          </Button>
-                        )}
+                        {ctrl.searchScope === "current" &&
+                          ctrl.trimmedDebouncedSearch.length >= 2 && (
+                            <Button variant="default" onClick={() => ctrl.setSearchScope("all")}>
+                              Search all folders
+                            </Button>
+                          )}
                       </Group>
                     </>
                   ) : (
@@ -684,51 +279,51 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                 </Stack>
               ) : (
                 <LibraryItemCollection
-                  items={visibleItemsWithPendingFolder}
-                  totalItemCount={totalItems + (pendingFolder ? 1 : 0)}
-                  scrollElementRef={libraryCollectionRef}
-                  viewMode={preferences.viewMode}
-                  currentFolderName={currentFolderName}
-                  focusedItemId={focusedItemId}
-                  activeFocusedItemId={activeFocusedItemId}
-                  selectedItemIds={selectedItemIds}
-                  cutItemIds={new Set(cutItems.keys())}
-                  isSelectionMode={isSelectionMode}
-                  showItemPath={isServerSearchActive && searchScope === "all"}
+                  items={ctrl.visibleItemsWithPendingFolder}
+                  totalItemCount={ctrl.totalItems + (ctrl.pendingFolder ? 1 : 0)}
+                  scrollElementRef={{ current: null }}
+                  viewMode={ctrl.preferences.viewMode}
+                  currentFolderName={ctrl.currentFolderName}
+                  focusedItemId={ctrl.keyboardNav.focusedItemId}
+                  activeFocusedItemId={ctrl.keyboardNav.activeFocusedItemId}
+                  selectedItemIds={ctrl.selectionState.selectedItemIds}
+                  cutItemIds={new Set(moveWorkflow.cutItems.keys())}
+                  isSelectionMode={ctrl.selectionState.isSelectionMode}
+                  showItemPath={ctrl.isServerSearchActive && ctrl.searchScope === "all"}
                   folderEditor={folderEditor}
                   mutationName={mutationName}
-                  maxNameLength={capabilitiesQuery.data?.maxNameLength ?? 255}
-                  isCreatePending={createFolderMutation.isPending}
-                  isRenamePending={renameFolderMutation.isPending}
-                  onSetItemRef={setItemRef}
-                  onRegisterVirtualFocus={registerVirtualFocus}
-                  onFocusItem={handleItemFocus}
-                  onItemKeyDown={handleItemKeyDown}
+                  maxNameLength={ctrl.maxNameLength}
+                  isCreatePending={isCreatePending}
+                  isRenamePending={ctrl.isRenamePending}
+                  onSetItemRef={ctrl.keyboardNav.setItemRef}
+                  onRegisterVirtualFocus={ctrl.keyboardNav.registerVirtualFocus}
+                  onFocusItem={ctrl.keyboardNav.handleItemFocus}
+                  onItemKeyDown={ctrl.keyboardNav.handleItemKeyDown}
                   onEditValueChange={updateFolderName}
                   onCreateSubmit={submitCreateFolder}
                   onRenameSubmit={submitRenameFolder}
                   onEditCancel={cancelFolderEditor}
-                  onOpen={openItem}
-                  onSelect={handleSelectItem}
-                  onClearSelection={clearSelection}
-                  onContextMenu={handleItemContextMenu}
+                  onOpen={ctrl.openItem}
+                  onSelect={ctrl.selectionState.selectItem}
+                  onClearSelection={ctrl.selectionState.clearSelection}
+                  onContextMenu={ctrl.selectionState.selectContextItem}
                   renderContextMenu={renderItemContextMenu}
                   onRename={(item) => {
-                    queueFocusRestore(item.id);
+                    ctrl.keyboardNav.queueFocusRestore(item.id);
                     startRenameFolder(item);
                   }}
-                  onMove={openMoveDialog}
-                  onTrash={(item) => void trashLibraryItem(item)}
+                  onMove={moveWorkflow.openMoveDialog}
+                  onTrash={(item) => void ctrl.trashActions.trashLibraryItem(item)}
                 />
               )}
 
-              {activeContentQuery.hasNextPage && !hasContentError && (
+              {ctrl.hasNextPage && !ctrl.hasContentError && (
                 <Box ref={loadMoreRef} py="md">
                   <Group justify="center">
                     <Button
                       variant="light"
-                      loading={activeContentQuery.isFetchingNextPage}
-                      onClick={() => void activeContentQuery.fetchNextPage()}
+                      loading={ctrl.isFetchingNextPage}
+                      onClick={() => void ctrl.fetchNextPage()}
                     >
                       Load more
                     </Button>
@@ -739,15 +334,15 @@ export function LibraryView({ folderId }: LibraryViewProps) {
           </Menu.ContextMenu>
 
           <LibraryBackgroundMenu
-            hasCutItems={cutItems.size > 0}
+            hasCutItems={hasCutItems}
             onCreateFolder={() => startCreateFolder()}
-            onPaste={() => void pasteCutItems()}
-            onSelectAll={() => void selectAllItems()}
+            onPaste={() => void moveWorkflow.pasteCutItems()}
+            onSelectAll={() => void ctrl.selectAllItems()}
             onSortChange={(sortOption) =>
-              updatePreferences((current) => ({ ...current, sortOption }))
+              ctrl.updatePreferences((current) => ({ ...current, sortOption }))
             }
             onViewModeChange={(viewMode) =>
-              updatePreferences((current) => ({ ...current, viewMode }))
+              ctrl.updatePreferences((current) => ({ ...current, viewMode }))
             }
           />
         </Menu>
@@ -761,7 +356,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
 
       <LibraryMoveDialog
         key={currentUserId ?? "anonymous"}
-        userId={currentUserId ?? null}
+        userId={currentUserId}
         item={moveItem}
         itemCount={moveSelectionCount}
         sourcePath={
@@ -769,21 +364,18 @@ export function LibraryView({ folderId }: LibraryViewProps) {
             ? moveItem.path.map((segment) => segment.name).join(" / ")
             : pathLabel
         }
-        nodes={moveTreeQuery.data ?? []}
-        capabilities={capabilitiesQuery.data}
-        isLoading={moveTreeQuery.isLoading || capabilitiesQuery.isLoading}
-        hasError={moveTreeQuery.isError || capabilitiesQuery.isError}
+        nodes={moveTreeNodes}
+        capabilities={capabilities}
+        isLoading={isMoveTreeLoading}
+        hasError={hasMoveTreeError}
         selectedFolderId={targetParentId}
         destinationFolderName={destinationFolderName}
         isDestinationFolderEditorOpen={showDestinationFolderEditor}
-        isCreatePending={createFolderMutation.isPending}
-        isMovePending={moveLibraryItemMutation.isPending || batchMoveMutation.isPending}
+        isCreatePending={isCreatePending}
+        isMovePending={isMovePending}
         onSubmit={submitMoveItem}
         onClose={closeMoveDialog}
-        onRetry={() => {
-          void moveTreeQuery.refetch();
-          void capabilitiesQuery.refetch();
-        }}
+        onRetry={refetchMoveTreeAndCapabilities}
         onSelectFolder={selectDestinationFolder}
         onDestinationFolderNameChange={setDestinationFolderName}
         onCreateDestinationFolder={createDestinationFolder}
