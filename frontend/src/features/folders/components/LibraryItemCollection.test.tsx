@@ -123,11 +123,37 @@ describe("LibraryItemCollection", () => {
     wrappers[1]!.getBoundingClientRect = () =>
       ({ left: 300, top: 300, right: 400, bottom: 400, width: 100, height: 100 }) as DOMRect;
 
-    fireEvent.pointerDown(listbox, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
-    fireEvent.mouseMove(window, { pointerId: 1, clientX: 140, clientY: 140 });
+    const downEvent = new MouseEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+    });
+    Object.defineProperties(downEvent, {
+      clientX: { value: 10 },
+      clientY: { value: 10 },
+      pointerId: { value: 1 },
+      pointerType: { value: "mouse" },
+    });
+    fireEvent(listbox, downEvent);
+
+    const moveEvent = new MouseEvent("pointermove", { bubbles: true, cancelable: true });
+    Object.defineProperties(moveEvent, {
+      clientX: { value: 140 },
+      clientY: { value: 140 },
+      pointerId: { value: 1 },
+      pointerType: { value: "mouse" },
+    });
+    fireEvent(window, moveEvent);
     expect(screen.getByTestId("marquee-selection-rect")).toBeTruthy();
 
-    fireEvent.mouseUp(window, { pointerId: 1, clientX: 140, clientY: 140 });
+    const upEvent = new MouseEvent("pointerup", { bubbles: true, cancelable: true });
+    Object.defineProperties(upEvent, {
+      clientX: { value: 140 },
+      clientY: { value: 140 },
+      pointerId: { value: 1 },
+      pointerType: { value: "mouse" },
+    });
+    fireEvent(window, upEvent);
     expect(onApplyMarqueeSelection).toHaveBeenCalled();
     const lastCall = onApplyMarqueeSelection.mock.calls.at(-1) as [Set<string>, boolean];
     expect([...lastCall[0]]).toEqual(["folder-0"]);

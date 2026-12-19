@@ -246,10 +246,14 @@ export function useLibraryMarqueeSelection({
       if (isInteractiveTarget(event.target)) return;
 
       const additive = event.metaKey || event.ctrlKey || event.shiftKey;
+      const clientX =
+        typeof event.clientX === "number" ? event.clientX : (event.nativeEvent?.clientX ?? 0);
+      const clientY =
+        typeof event.clientY === "number" ? event.clientY : (event.nativeEvent?.clientY ?? 0);
       sessionRef.current = {
         pointerId: typeof event.pointerId === "number" ? event.pointerId : 1,
-        startClient: { x: event.clientX, y: event.clientY },
-        currentClient: { x: event.clientX, y: event.clientY },
+        startClient: { x: clientX, y: clientY },
+        currentClient: { x: clientX, y: clientY },
         additive,
         baseSelectionIds: new Set(selectedItemIds),
         isDragging: false,
