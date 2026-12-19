@@ -5,7 +5,6 @@ import { Box, Button, Group, Menu, Skeleton, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useRouter } from "next/navigation";
 import { FiRefreshCw } from "react-icons/fi";
-import type { FormEvent } from "react";
 import { ApiError } from "@/core/http/ApiError";
 import { useGetCurrentUser } from "@/features/auth/query/useAuth";
 import { useToastStore } from "@/store/useToastStore";
@@ -20,7 +19,6 @@ import {
   useMoveLibraryFolder,
   useRenameLibraryFolder,
 } from "../query/useLibraryBrowse";
-import { getLibraryContents } from "../api/libraryBrowse";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 import { useFolderUndo } from "../hooks/useFolderUndo";
 import { useLibrarySearchState } from "../hooks/useLibrarySearchState";
@@ -28,16 +26,14 @@ import { useLibrarySelection } from "../hooks/useLibrarySelection";
 import { useLibrarySelectionShortcuts } from "../hooks/useLibrarySelectionShortcuts";
 import { useLibraryPreferences } from "../hooks/useLibraryPreferences";
 import { useLibraryKeyboardNav } from "../hooks/useLibraryKeyboardNav";
-import {
-  filterAndSortLibraryItems,
-  getServerSort,
-  validateFolderName,
-} from "../utils/libraryBrowse";
+import { useLibraryFolderEditor } from "../hooks/useLibraryFolderEditor";
+import { useLibraryMoveWorkflow } from "../hooks/useLibraryMoveWorkflow";
+import { filterAndSortLibraryItems, getServerSort } from "../utils/libraryBrowse";
 import { LibrarySidebarShell } from "./LibrarySidebarShell";
 import { LibrarySelectionBar } from "./LibrarySelectionBar";
 import { LibraryItemDetailsDrawer } from "./LibraryItemDetailsDrawer";
 import { LibraryMoveDialog } from "./LibraryMoveDialog";
-import { LibraryItemCollection, type LibraryFolderEditorState } from "./LibraryItemCollection";
+import { LibraryItemCollection } from "./LibraryItemCollection";
 import { LibraryViewToolbar } from "./LibraryViewToolbar";
 import { LibraryBackgroundMenu } from "./LibraryBackgroundMenu";
 import { LibraryItemContextMenuItems } from "./LibraryItemContextMenuItems";
@@ -61,18 +57,8 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   );
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [folderEditor, setFolderEditor] = useState<LibraryFolderEditorState | null>(null);
-  const [folderCreationParentId, setFolderCreationParentId] = useState<string | null>(null);
   const [detailsItem, setDetailsItem] = useState<LibraryBrowseItem | null>(null);
-  const [moveItem, setMoveItem] = useState<LibraryBrowseItem | null>(null);
-  const [cutItems, setCutItems] = useState<Map<string, LibraryBrowseItem>>(() => new Map());
   const [backgroundMenuOpened, setBackgroundMenuOpened] = useState(false);
-  const [moveSelectionCount, setMoveSelectionCount] = useState(1);
-  const [mutationName, setMutationName] = useState("");
-  const [targetParentId, setTargetParentId] = useState<string | null>(null);
-  const [moveIdempotencyKey, setMoveIdempotencyKey] = useState("");
-  const [destinationFolderName, setDestinationFolderName] = useState("Untitled Folder");
-  const [showDestinationFolderEditor, setShowDestinationFolderEditor] = useState(false);
 
   const libraryCollectionRef = useRef<HTMLElement | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -81,12 +67,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
 
   const serverSort = getServerSort(preferences.sortOption);
   const pathQuery = useLibraryFolderPath(folderId, currentUserId ?? undefined);
-  const moveTreeQuery = useLibraryFolderTree(
-    undefined,
-    2,
-    moveItem !== null,
-    currentUserId ?? undefined,
-  );
   const capabilitiesQuery = useLibraryCapabilities(currentUserId ?? undefined);
   const contentsQuery = useLibraryContents(
     folderId ?? "root",
@@ -223,6 +203,46 @@ export function LibraryView({ folderId }: LibraryViewProps) {
       preferences.sortOption,
     ],
   );
+
+  const refetchFolderData = useCallback(() => {
+    void pathQuery.refetch();
+    void contentsQuery.refetch();
+  }, [contentsQuery, pathQuery]);
+
+  const focusLibraryItem = useCallback((itemId: string) => {
+    const escapedId =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(itemId)
+        : itemId.replaceAll('"', '\\"');
+    const target = libraryCollectionRef.current?.querySelector<HTMLElement>(
+      `[data-library-item-id="${escapedId}"]`,
+    );
+    target?.focus();
+  }, []);
+
+  const {
+    folderEditor,
+    mutationName,
+    startCreateFolder,
+    startRenameFolder,
+    cancelFolderEditor,
+    updateFolderName,
+    submitCreateFolder,
+    submitRenameFolder,
+  } = useLibraryFolderEditor({
+    folderId,
+    currentPath,
+    maxNameLength: capabilitiesQuery.data?.maxNameLength,
+    createFolderMutation,
+    renameFolderMutation,
+    batchTrashMutation,
+    registerUndo,
+    refetchFolderData,
+    showErrorToast,
+    focusLibraryItem,
+    itemsVersionKey: activeSourceItems.length,
+  });
+
   const pendingFolder = useMemo<LibraryBrowseItem | null>(() => {
     if (folderEditor?.kind !== "create") return null;
     const now = new Date().toISOString();
@@ -246,37 +266,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     ? 0
     : (activeContentQuery.data?.pages[0]?.meta.totalEstimate ?? 0);
   const { fetchNextPage, hasNextPage } = activeContentQuery;
-
-  const startCreateFolder = useCallback(
-    (parentId = currentPath.at(-1)?.id ?? null) => {
-      setMutationName("Untitled Folder");
-      setFolderCreationParentId(parentId);
-      setFolderEditor({
-        kind: "create",
-        error: null,
-        idempotencyKey: window.crypto.randomUUID(),
-      });
-    },
-    [currentPath],
-  );
-
-  const cancelFolderEditor = useCallback(() => {
-    setFolderEditor(null);
-    setMutationName("");
-    setFolderCreationParentId(null);
-  }, []);
-
-  const updateFolderName = useCallback((name: string) => {
-    setMutationName(name);
-    setFolderEditor((currentEditor) =>
-      currentEditor ? { ...currentEditor, error: null } : currentEditor,
-    );
-  }, []);
-
-  const startRenameFolder = useCallback((item: LibraryBrowseItem) => {
-    setMutationName(item.name);
-    setFolderEditor({ kind: "rename", item, error: null });
-  }, []);
 
   const {
     focusedItemId,
@@ -342,28 +331,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     if (folderId && isNotFoundState) window.localStorage.removeItem(lastFolderKey);
   }, [folderId, isNotFoundState, lastFolderKey]);
 
-  useEffect(() => {
-    const handleLibraryShortcut = (event: KeyboardEvent) => {
-      const eventTarget = event.target;
-      const isEditingText =
-        eventTarget instanceof HTMLElement &&
-        (eventTarget.isContentEditable ||
-          eventTarget.matches("input, textarea, select, [role='textbox']"));
-      if (
-        isEditingText ||
-        !(event.metaKey || event.ctrlKey) ||
-        !event.shiftKey ||
-        event.key.toLocaleLowerCase() !== "n"
-      ) {
-        return;
-      }
-      event.preventDefault();
-      startCreateFolder(folderId ?? pathQuery.data?.[0]?.id ?? null);
-    };
-    window.addEventListener("keydown", handleLibraryShortcut);
-    return () => window.removeEventListener("keydown", handleLibraryShortcut);
-  }, [folderId, pathQuery.data, startCreateFolder]);
-
   const selectAllItems = useCallback(async () => {
     if (isGlobalSearchTooShort) return;
     let allLoadedItems = activeSourceItems;
@@ -411,68 +378,41 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     showErrorToast,
   ]);
 
-  const cutSelectedItems = useCallback(
-    (itemsToCut = selectedItems) => {
-      setCutItems(new Map(itemsToCut.map((item) => [item.id, item])));
-    },
-    [selectedItems],
-  );
+  const moveTreeQuery = useLibraryFolderTree(undefined, 2, false, currentUserId ?? undefined);
 
-  const restoreMovedItems = useCallback(
-    async (originalItems: LibraryBrowseItem[], movedItems: LibraryBrowseItem[]) => {
-      const originalParentById = new Map(
-        originalItems.map((item) => [item.id, item.folder_id ?? null]),
-      );
-      const itemsByOriginalParent = new Map<string | null, LibraryBrowseItem[]>();
-      for (const movedItem of movedItems) {
-        const originalParentId = originalParentById.get(movedItem.id) ?? null;
-        const group = itemsByOriginalParent.get(originalParentId) ?? [];
-        group.push(movedItem);
-        itemsByOriginalParent.set(originalParentId, group);
-      }
-      for (const [originalParentId, groupItems] of itemsByOriginalParent.entries()) {
-        await batchMoveMutation.mutateAsync({
-          items: groupItems.map((item) => ({
-            type: item.item_type,
-            id: item.id,
-            version: item.version,
-          })),
-          targetParentId: originalParentId,
-        });
-      }
-    },
-    [batchMoveMutation],
-  );
-
-  const pasteCutItems = useCallback(async () => {
-    if (cutItems.size === 0) return;
-    const itemsToPaste = [...cutItems.values()];
-    try {
-      const movedItems = await batchMoveMutation.mutateAsync({
-        items: itemsToPaste.map((item) => ({
-          type: item.item_type,
-          id: item.id,
-          version: item.version,
-        })),
-        targetParentId: folderId,
-      });
-      setCutItems(new Map());
-      clearSelection();
-      registerUndo(`${itemsToPaste.length} items moved`, async () => {
-        await restoreMovedItems(itemsToPaste, movedItems.data);
-      });
-    } catch (error) {
-      showErrorToast(error instanceof Error ? error.message : "Couldn't paste cut items.");
-    }
-  }, [
-    batchMoveMutation,
-    clearSelection,
+  const {
     cutItems,
+    moveItem,
+    moveSelectionCount,
+    targetParentId,
+    destinationFolderName,
+    showDestinationFolderEditor,
+    setDestinationFolderName,
+    cutSelectedItems,
+    pasteCutItems,
+    openMoveDialog,
+    closeMoveDialog,
+    selectDestinationFolder,
+    openDestinationFolderEditor,
+    submitMoveItem,
+    createDestinationFolder,
+  } = useLibraryMoveWorkflow({
     folderId,
+    selectedItemIds,
+    selectedItems,
+    setSelectedItemIds,
+    clearSelection,
+    moveTreeNodes: moveTreeQuery.data ?? [],
+    maxNameLength: capabilitiesQuery.data?.maxNameLength,
+    batchMoveMutation,
+    moveLibraryItemMutation,
+    createFolderMutation,
+    refetchMoveTree: () => {
+      void moveTreeQuery.refetch();
+    },
     registerUndo,
-    restoreMovedItems,
     showErrorToast,
-  ]);
+  });
 
   const retryFolder = useCallback(() => {
     void pathQuery.refetch();
@@ -516,109 +456,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     hasNextPage,
     pathQuery.isError,
   ]);
-
-  const submitCreateFolder = () => {
-    const name = mutationName.trim();
-    const validationError = validateFolderName(name, capabilitiesQuery.data?.maxNameLength);
-    if (validationError) {
-      setFolderEditor({
-        kind: "create",
-        error: validationError,
-        idempotencyKey:
-          folderEditor?.kind === "create"
-            ? folderEditor.idempotencyKey
-            : window.crypto.randomUUID(),
-      });
-      return;
-    }
-    if (folderEditor?.kind !== "create") return;
-    createFolderMutation.mutate(
-      {
-        parentId: folderCreationParentId,
-        name,
-        idempotencyKey: folderEditor.idempotencyKey,
-      },
-      {
-        onSuccess: (folder) => {
-          cancelFolderEditor();
-          registerUndo("Folder created", async () => {
-            const contents = await getLibraryContents(folder.id, {
-              sort: "name",
-              direction: "asc",
-            });
-            if (contents.data.length > 0 || contents.meta.nextCursor) {
-              throw new Error("This folder is no longer empty; it can't be undone.");
-            }
-            await batchTrashMutation.mutateAsync([
-              { type: "folder", id: folder.id, version: folder.version },
-            ]);
-          });
-        },
-        onError: (error) => {
-          setFolderEditor({
-            kind: "create",
-            error: error.message || "Couldn't create folder.",
-            idempotencyKey: folderEditor.idempotencyKey,
-          });
-        },
-      },
-    );
-  };
-
-  const submitRenameFolder = () => {
-    if (folderEditor?.kind !== "rename") return;
-    const { item } = folderEditor;
-    const name = mutationName.trim();
-    const validationError = validateFolderName(name, capabilitiesQuery.data?.maxNameLength);
-    if (validationError) {
-      setFolderEditor({ ...folderEditor, error: validationError });
-      return;
-    }
-    if (name === item.name) {
-      cancelFolderEditor();
-      return;
-    }
-    renameFolderMutation.mutate(
-      { folderId: item.id, name, version: item.version },
-      {
-        onSuccess: (renamedFolder) => {
-          cancelFolderEditor();
-          registerUndo("Folder renamed", async () => {
-            await renameFolderMutation.mutateAsync({
-              folderId: item.id,
-              name: item.name,
-              version: renamedFolder.version,
-            });
-          });
-        },
-        onError: (error) => {
-          if (error instanceof ApiError && error.code === "VERSION_CONFLICT") {
-            cancelFolderEditor();
-            void pathQuery.refetch();
-            void contentsQuery.refetch();
-            showErrorToast("Folder changed. Reloaded the latest version.");
-            return;
-          }
-          setFolderEditor({
-            ...folderEditor,
-            error: error.message || "Couldn't rename folder.",
-          });
-        },
-      },
-    );
-  };
-
-  const openMoveDialog = useCallback(
-    (item: LibraryBrowseItem) => {
-      if (!selectedItemIds.has(item.id)) setSelectedItemIds(new Set([item.id]));
-      setMoveSelectionCount(selectedItemIds.has(item.id) ? selectedItemIds.size : 1);
-      setTargetParentId(null);
-      setMoveIdempotencyKey(window.crypto.randomUUID());
-      setShowDestinationFolderEditor(false);
-      setMoveItem(item);
-    },
-    [selectedItemIds, setSelectedItemIds],
-  );
 
   const trashLibraryItem = useCallback(
     async (item: LibraryBrowseItem) => {
@@ -679,99 +516,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     onCutSelected: cutSelectedItems,
     onPaste: pasteCutItems,
   });
-
-  const submitMoveItem = (event: FormEvent) => {
-    event.preventDefault();
-    if (!moveItem || !targetParentId) return;
-    if (selectedItems.length > 1) {
-      const itemsToMove = [...selectedItems];
-      batchMoveMutation.mutate(
-        {
-          items: itemsToMove.map((item) => ({
-            type: item.item_type,
-            id: item.id,
-            version: item.version,
-          })),
-          targetParentId,
-        },
-        {
-          onSuccess: (movedItems) => {
-            setMoveItem(null);
-            setTargetParentId(null);
-            setMoveIdempotencyKey("");
-            clearSelection();
-            registerUndo(`${itemsToMove.length} items moved`, async () => {
-              await restoreMovedItems(itemsToMove, movedItems.data);
-            });
-          },
-          onError: (error) => showErrorToast(error.message || "Couldn't move the selected items."),
-        },
-      );
-      return;
-    }
-    moveLibraryItemMutation.mutate(
-      { item: moveItem, targetParentId, idempotencyKey: moveIdempotencyKey },
-      {
-        onSuccess: (movedItem) => {
-          const originalParentId = moveItem.folder_id ?? null;
-          setMoveItem(null);
-          setTargetParentId(null);
-          setMoveIdempotencyKey("");
-          clearSelection();
-          registerUndo(
-            movedItem && movedItem.name !== moveItem.name
-              ? `Moved and renamed to ${movedItem.name}`
-              : "Item moved",
-            async () => {
-              if (!originalParentId) {
-                throw new Error("The original folder is unavailable; couldn't undo the move.");
-              }
-              await moveLibraryItemMutation.mutateAsync({
-                item: {
-                  id: moveItem.id,
-                  item_type: moveItem.item_type,
-                  version: movedItem?.version ?? moveItem.version + 1,
-                },
-                targetParentId: originalParentId,
-                idempotencyKey: window.crypto.randomUUID(),
-              });
-            },
-          );
-        },
-        onError: (error) => showErrorToast(error.message || "Couldn't move item."),
-      },
-    );
-  };
-
-  const createDestinationFolder = () => {
-    const rootId = moveTreeQuery.data?.find((node) => node.parentId === null)?.id;
-    const parentId = targetParentId ?? rootId;
-    const validationError = validateFolderName(
-      destinationFolderName,
-      capabilitiesQuery.data?.maxNameLength,
-    );
-    if (!parentId || validationError) {
-      showErrorToast(validationError || "Couldn't determine the destination parent.");
-      return;
-    }
-    createFolderMutation.mutate(
-      {
-        parentId,
-        name: destinationFolderName.trim(),
-        idempotencyKey: window.crypto.randomUUID(),
-      },
-      {
-        onSuccess: (folder) => {
-          setTargetParentId(folder.id);
-          setMoveIdempotencyKey(window.crypto.randomUUID());
-          setDestinationFolderName("Untitled Folder");
-          setShowDestinationFolderEditor(false);
-          void moveTreeQuery.refetch();
-        },
-        onError: (error) => showErrorToast(error.message || "Couldn't create destination folder."),
-      },
-    );
-  };
 
   useEffect(() => {
     const handleMoveAndUndoShortcuts = (event: KeyboardEvent) => {
@@ -1155,18 +899,15 @@ export function LibraryView({ folderId }: LibraryViewProps) {
         isCreatePending={createFolderMutation.isPending}
         isMovePending={moveLibraryItemMutation.isPending || batchMoveMutation.isPending}
         onSubmit={submitMoveItem}
-        onClose={() => setMoveItem(null)}
+        onClose={closeMoveDialog}
         onRetry={() => {
           void moveTreeQuery.refetch();
           void capabilitiesQuery.refetch();
         }}
-        onSelectFolder={(selectedFolderId) => {
-          setTargetParentId(selectedFolderId);
-          setMoveIdempotencyKey(window.crypto.randomUUID());
-        }}
+        onSelectFolder={selectDestinationFolder}
         onDestinationFolderNameChange={setDestinationFolderName}
         onCreateDestinationFolder={createDestinationFolder}
-        onOpenDestinationFolderEditor={() => setShowDestinationFolderEditor(true)}
+        onOpenDestinationFolderEditor={openDestinationFolderEditor}
       />
     </Group>
   );
