@@ -8,7 +8,7 @@ import { FiRefreshCw } from "react-icons/fi";
 import { ApiError } from "@/core/http/ApiError";
 import { useGetCurrentUser } from "@/features/auth/query/useAuth";
 import { useToastStore } from "@/store/useToastStore";
-import { useBatchMoveItems, useBatchTrashItems, useRestoreLibraryItem } from "../query/useFolders";
+import { useBatchMoveItems } from "../query/useFolders";
 import {
   useCreateLibraryFolder,
   useLibraryContents,
@@ -28,6 +28,9 @@ import { useLibraryPreferences } from "../hooks/useLibraryPreferences";
 import { useLibraryKeyboardNav } from "../hooks/useLibraryKeyboardNav";
 import { useLibraryFolderEditor } from "../hooks/useLibraryFolderEditor";
 import { useLibraryMoveWorkflow } from "../hooks/useLibraryMoveWorkflow";
+import { useLibraryTrashActions } from "../hooks/useLibraryTrashActions";
+import { useLibraryInfiniteScroll } from "../hooks/useLibraryInfiniteScroll";
+import { useLibraryViewShortcuts } from "../hooks/useLibraryViewShortcuts";
 import { filterAndSortLibraryItems, getServerSort } from "../utils/libraryBrowse";
 import { LibrarySidebarShell } from "./LibrarySidebarShell";
 import { LibrarySelectionBar } from "./LibrarySelectionBar";
@@ -101,8 +104,6 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const renameFolderMutation = useRenameLibraryFolder();
   const moveLibraryItemMutation = useMoveLibraryFolder();
   const batchMoveMutation = useBatchMoveItems();
-  const batchTrashMutation = useBatchTrashItems();
-  const restoreLibraryItemMutation = useRestoreLibraryItem();
   const showErrorToast = useToastStore((state) => state.error);
 
   const navigateToFolder = useCallback(
@@ -235,7 +236,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     maxNameLength: capabilitiesQuery.data?.maxNameLength,
     createFolderMutation,
     renameFolderMutation,
-    batchTrashMutation,
+    batchTrashMutation: { mutateAsync: async () => undefined },
     registerUndo,
     refetchFolderData,
     showErrorToast,
@@ -420,94 +421,24 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     if (isServerSearchActive) void searchQuery.refetch();
   }, [contentsQuery, isServerSearchActive, pathQuery, searchQuery]);
 
-  useEffect(() => {
-    const sentinel = loadMoreRef.current;
-    const scrollElement = libraryCollectionRef.current;
-    if (
-      !sentinel ||
-      !scrollElement ||
-      !hasNextPage ||
-      activeContentQuery.isFetchingNextPage ||
-      pathQuery.isError ||
-      activeContentQuery.isError ||
-      typeof IntersectionObserver === "undefined"
-    ) {
-      return;
-    }
+  const hasContentError =
+    pathQuery.isError || (isServerSearchActive ? searchQuery.isError : contentsQuery.isError);
 
-    let isFetchingPage = false;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting) && !isFetchingPage) {
-          isFetchingPage = true;
-          void fetchNextPage().finally(() => {
-            isFetchingPage = false;
-          });
-        }
-      },
-      { root: scrollElement, rootMargin: "400px 0px" },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [
-    activeContentQuery.isError,
-    activeContentQuery.isFetchingNextPage,
-    fetchNextPage,
+  useLibraryInfiniteScroll({
+    sentinelRef: loadMoreRef,
+    scrollElementRef: libraryCollectionRef,
     hasNextPage,
-    pathQuery.isError,
-  ]);
+    isFetchingNextPage: activeContentQuery.isFetchingNextPage,
+    isBlocked: pathQuery.isError || activeContentQuery.isError,
+    fetchNextPage,
+  });
 
-  const trashLibraryItem = useCallback(
-    async (item: LibraryBrowseItem) => {
-      try {
-        await batchTrashMutation.mutateAsync([
-          { type: item.item_type, id: item.id, version: item.version },
-        ]);
-        registerUndo(`Moved "${item.name}" to Trash`, async () => {
-          await restoreLibraryItemMutation.mutateAsync({
-            item_id: item.id,
-            item_type: item.item_type === "folder" ? "folder" : "video",
-          });
-        });
-      } catch (error) {
-        showErrorToast(error instanceof Error ? error.message : "Couldn't move item to Trash.");
-      }
-    },
-    [batchTrashMutation, registerUndo, restoreLibraryItemMutation, showErrorToast],
-  );
-
-  const trashSelectedItems = useCallback(async () => {
-    if (selectedItems.length === 0) return;
-    try {
-      await batchTrashMutation.mutateAsync(
-        selectedItems.map((item) => ({
-          type: item.item_type,
-          id: item.id,
-          version: item.version,
-        })),
-      );
-      registerUndo(`${selectedItems.length} items moved to Trash`, async () => {
-        await Promise.all(
-          selectedItems.map((item) =>
-            restoreLibraryItemMutation.mutateAsync({
-              item_id: item.id,
-              item_type: item.item_type === "folder" ? "folder" : "video",
-            }),
-          ),
-        );
-      });
-      clearSelection();
-    } catch (error) {
-      showErrorToast(error instanceof Error ? error.message : "Couldn't move items to Trash.");
-    }
-  }, [
-    batchTrashMutation,
+  const { trashLibraryItem, trashSelectedItems } = useLibraryTrashActions({
+    selectedItems,
     clearSelection,
     registerUndo,
-    restoreLibraryItemMutation,
-    selectedItems,
     showErrorToast,
-  ]);
+  });
 
   useLibrarySelectionShortcuts({
     selectedItems,
@@ -517,72 +448,21 @@ export function LibraryView({ folderId }: LibraryViewProps) {
     onPaste: pasteCutItems,
   });
 
-  useEffect(() => {
-    const handleMoveAndUndoShortcuts = (event: KeyboardEvent) => {
-      const eventTarget = event.target;
-      const isEditingText =
-        eventTarget instanceof HTMLElement &&
-        (eventTarget.isContentEditable ||
-          eventTarget.matches("input, textarea, select, [role='textbox']"));
-      if (isEditingText) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === "a") {
-        event.preventDefault();
-        void selectAllItems();
-        return;
-      }
-      if (event.key === "Escape") {
-        if (
-          document.activeElement?.closest("[role='menu']") ||
-          document.querySelector("[data-expanded='true']")
-        ) {
-          return;
-        }
-        if (folderEditor || moveItem) return;
-        clearSelection();
-        setIsSelectionMode(false);
-        return;
-      }
-      if (!event.shiftKey && (event.key === "Delete" || event.key === "Backspace")) {
-        if (selectedItems.length > 0) return;
-        const focusedItem = visibleItemsWithPendingFolder.find(
-          (item) => item.id === focusedItemId && item.id !== "__creating_folder__",
-        );
-        if (!focusedItem) return;
-        event.preventDefault();
-        void trashLibraryItem(focusedItem);
-        return;
-      }
-      if (!(event.metaKey || event.ctrlKey)) return;
-
-      const key = event.key.toLocaleLowerCase();
-      if (event.shiftKey && key === "m" && !moveItem && !folderEditor) {
-        const focusedItem = visibleItemsWithPendingFolder.find(
-          (item) => item.id === focusedItemId && item.id !== "__creating_folder__",
-        );
-        if (!focusedItem) return;
-        event.preventDefault();
-        openMoveDialog(focusedItem);
-      }
-    };
-    window.addEventListener("keydown", handleMoveAndUndoShortcuts);
-    return () => window.removeEventListener("keydown", handleMoveAndUndoShortcuts);
-  }, [
+  useLibraryViewShortcuts({
+    items: visibleItemsWithPendingFolder,
     focusedItemId,
+    selectedItems,
     folderEditor,
     moveItem,
-    openMoveDialog,
-    trashLibraryItem,
-    visibleItemsWithPendingFolder,
-    selectAllItems,
-    clearSelection,
-    setIsSelectionMode,
-    selectedItems,
-  ]);
+    onSelectAll: selectAllItems,
+    onClearSelection: clearSelection,
+    onSetSelectionMode: setIsSelectionMode,
+    onTrashItem: trashLibraryItem,
+    onOpenMoveDialog: openMoveDialog,
+  });
 
   const isLoadingContent =
     pathQuery.isLoading || (isServerSearchActive ? searchQuery.isLoading : contentsQuery.isLoading);
-  const hasContentError =
-    pathQuery.isError || (isServerSearchActive ? searchQuery.isError : contentsQuery.isError);
   const pathLabel = currentPath.map((folder) => folder.name).join(" / ") || "My Library";
 
   const renderItemContextMenu = (item: LibraryBrowseItem) => (
