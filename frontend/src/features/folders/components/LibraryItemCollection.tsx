@@ -5,6 +5,7 @@ import { Box, Group, Stack, Text } from "@mantine/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
+import { useLibraryMarqueeSelection } from "../hooks/useLibraryMarqueeSelection";
 import {
   LIBRARY_GRID_GAP,
   getLibraryGridColumnCount,
@@ -45,6 +46,7 @@ interface LibraryItemCollectionProps {
   onEditCancel: () => void;
   onOpen: (item: LibraryBrowseItem) => void;
   onSelect: (item: LibraryBrowseItem, event?: MouseEvent) => void;
+  onApplyMarqueeSelection?: (selectedIds: Set<string>, limitReached: boolean) => void;
   onClearSelection: () => void;
   onContextMenu: (item: LibraryBrowseItem) => void;
   renderContextMenu: (item: LibraryBrowseItem) => ReactNode;
@@ -80,6 +82,7 @@ export function LibraryItemCollection({
   onEditCancel,
   onOpen,
   onSelect,
+  onApplyMarqueeSelection,
   onClearSelection,
   onContextMenu,
   renderContextMenu,
@@ -114,6 +117,34 @@ export function LibraryItemCollection({
   });
   const virtualRows = virtualizer.getVirtualItems();
   const virtualContentHeight = Math.max(0, virtualizer.getTotalSize() - scrollMargin);
+
+  const handleMarqueeSelection = useCallback(
+    (nextIds: Set<string>, _limitReached: boolean) => {
+      if (onApplyMarqueeSelection) {
+        onApplyMarqueeSelection(nextIds, _limitReached);
+        return;
+      }
+      onClearSelection();
+      for (const id of nextIds) {
+        const match = items.find((item) => item.id === id);
+        if (match)
+          onSelect(match, {
+            ctrlKey: true,
+            metaKey: false,
+            shiftKey: false,
+            stopPropagation: () => {},
+          } as MouseEvent);
+      }
+    },
+    [items, onApplyMarqueeSelection, onClearSelection, onSelect],
+  );
+
+  const marquee = useLibraryMarqueeSelection({
+    containerRef: collectionElementRef,
+    disabled: folderEditor !== null || isSelectionMode,
+    selectedItemIds,
+    onApplyMarqueeSelection: handleMarqueeSelection,
+  });
 
   useEffect(() => {
     const collectionElement = collectionElementRef.current;
@@ -159,7 +190,28 @@ export function LibraryItemCollection({
   }, [pendingFocusItemId, virtualRows]);
 
   const clearSelectionFromBackground = (event: MouseEvent<HTMLElement>) => {
+    if (marquee.suppressNextClickRef.current) return;
     if (event.target === event.currentTarget) onClearSelection();
+  };
+
+  const renderMarqueeOverlay = () => {
+    if (!marquee.isMarqueeActive || !marquee.marqueeRect) return null;
+    return (
+      <Box
+        data-testid="marquee-selection-rect"
+        style={{
+          position: "absolute",
+          left: marquee.marqueeRect.left,
+          top: marquee.marqueeRect.top,
+          width: marquee.marqueeRect.width,
+          height: marquee.marqueeRect.height,
+          border: "1px solid var(--mantine-color-blue-6)",
+          backgroundColor: "color-mix(in srgb, var(--mantine-color-blue-6) 16%, transparent)",
+          pointerEvents: "none",
+          zIndex: 20,
+        }}
+      />
+    );
   };
 
   const renderItem = (item: LibraryBrowseItem, itemIndex: number) => {
@@ -245,17 +297,21 @@ export function LibraryItemCollection({
         data-library-item-collection
         aria-label={`${currentFolderName} contents`}
         aria-multiselectable
+        onPointerDown={marquee.handlePointerDown}
         onClick={clearSelectionFromBackground}
         style={
           isVirtualized
-            ? { position: "relative", height: virtualContentHeight }
+            ? { position: "relative", height: virtualContentHeight, userSelect: "none" }
             : {
+                position: "relative",
                 display: "grid",
                 gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
                 gap: LIBRARY_GRID_GAP,
+                userSelect: "none",
               }
         }
       >
+        {renderMarqueeOverlay()}
         {isVirtualized
           ? virtualRowsContent
           : items.map((item, itemIndex) => renderItem(item, itemIndex))}
@@ -285,9 +341,15 @@ export function LibraryItemCollection({
         data-library-item-collection
         aria-label={`${currentFolderName} contents`}
         aria-multiselectable
+        onPointerDown={marquee.handlePointerDown}
         onClick={clearSelectionFromBackground}
-        style={isVirtualized ? { position: "relative", height: virtualContentHeight } : undefined}
+        style={
+          isVirtualized
+            ? { position: "relative", height: virtualContentHeight, userSelect: "none" }
+            : { position: "relative", userSelect: "none" }
+        }
       >
+        {renderMarqueeOverlay()}
         {isVirtualized ? (
           virtualRowsContent
         ) : (

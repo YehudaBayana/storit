@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { Box } from "@mantine/core";
-import { render, screen } from "@/test-utils";
+import { fireEvent, render, screen } from "@/test-utils";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
 import { LibraryItemCollection } from "./LibraryItemCollection";
 
@@ -73,5 +73,63 @@ describe("LibraryItemCollection", () => {
     expect(listbox.getAttribute("aria-multiselectable")).toBe("true");
     expect(renderedOptions.length).toBeGreaterThan(0);
     expect(renderedOptions.length).toBeLessThan(items.length);
+  });
+
+  it("selects intersecting items during background marquee drag", () => {
+    const sampleItems = items.slice(0, 2);
+    const onApplyMarqueeSelection = jest.fn();
+
+    render(
+      <LibraryItemCollection
+        items={sampleItems}
+        totalItemCount={sampleItems.length}
+        scrollElementRef={{ current: null }}
+        viewMode="grid"
+        currentFolderName="My Library"
+        focusedItemId={null}
+        activeFocusedItemId={sampleItems[0]?.id ?? null}
+        selectedItemIds={new Set(["folder-1"])}
+        cutItemIds={new Set()}
+        isSelectionMode={false}
+        folderEditor={null}
+        mutationName=""
+        maxNameLength={255}
+        isCreatePending={false}
+        isRenamePending={false}
+        onSetItemRef={jest.fn()}
+        onRegisterVirtualFocus={jest.fn()}
+        onFocusItem={jest.fn()}
+        onItemKeyDown={jest.fn()}
+        onEditValueChange={jest.fn()}
+        onCreateSubmit={jest.fn()}
+        onRenameSubmit={jest.fn()}
+        onEditCancel={jest.fn()}
+        onOpen={jest.fn()}
+        onSelect={jest.fn()}
+        onApplyMarqueeSelection={onApplyMarqueeSelection}
+        onClearSelection={jest.fn()}
+        onContextMenu={jest.fn()}
+        renderContextMenu={() => null}
+        onRename={jest.fn()}
+        onMove={jest.fn()}
+        onTrash={jest.fn()}
+      />,
+    );
+
+    const listbox = screen.getByRole("listbox", { name: "My Library contents" });
+    const wrappers = listbox.querySelectorAll<HTMLElement>("[data-library-item-id]");
+    wrappers[0]!.getBoundingClientRect = () =>
+      ({ left: 20, top: 20, right: 120, bottom: 120, width: 100, height: 100 }) as DOMRect;
+    wrappers[1]!.getBoundingClientRect = () =>
+      ({ left: 300, top: 300, right: 400, bottom: 400, width: 100, height: 100 }) as DOMRect;
+
+    fireEvent.pointerDown(listbox, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(window, { pointerId: 1, clientX: 140, clientY: 140 });
+    expect(screen.getByTestId("marquee-selection-rect")).toBeTruthy();
+
+    fireEvent.mouseUp(window, { pointerId: 1, clientX: 140, clientY: 140 });
+    expect(onApplyMarqueeSelection).toHaveBeenCalled();
+    const lastCall = onApplyMarqueeSelection.mock.calls.at(-1) as [Set<string>, boolean];
+    expect([...lastCall[0]]).toEqual(["folder-0"]);
   });
 });

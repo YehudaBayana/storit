@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback } from "react";
 import { Box, Button, Group, Menu, Skeleton, Stack, Text } from "@mantine/core";
 import { FiRefreshCw } from "react-icons/fi";
 import type { LibraryBrowseItem } from "../api/libraryBrowse";
@@ -60,6 +61,20 @@ export function LibraryView({ folderId }: LibraryViewProps) {
   const setDestinationFolderName = moveWorkflow.setDestinationFolderName;
   const createDestinationFolder = moveWorkflow.createDestinationFolder;
   const openDestinationFolderEditor = moveWorkflow.openDestinationFolderEditor;
+
+  const applyMarqueeSelection = useCallback(
+    (selectedIds: Set<string>, limitReached: boolean) => {
+      ctrl.selectionState.setSelectedItemIds(selectedIds);
+      const firstId = selectedIds.values().next().value ?? null;
+      ctrl.selectionState.setSelectionAnchorId(firstId);
+      if (limitReached) {
+        ctrl.keyboardNav.setFocusAnnouncement(
+          "Selected 100 of the available items. Batch actions are limited to 100 items.",
+        );
+      }
+    },
+    [ctrl.keyboardNav, ctrl.selectionState],
+  );
 
   const renderItemContextMenu = (item: LibraryBrowseItem) => (
     <LibraryItemContextMenuItems
@@ -305,6 +320,7 @@ export function LibraryView({ folderId }: LibraryViewProps) {
                   onEditCancel={cancelFolderEditor}
                   onOpen={ctrl.openItem}
                   onSelect={ctrl.selectionState.selectItem}
+                  onApplyMarqueeSelection={applyMarqueeSelection}
                   onClearSelection={ctrl.selectionState.clearSelection}
                   onContextMenu={ctrl.selectionState.selectContextItem}
                   renderContextMenu={renderItemContextMenu}

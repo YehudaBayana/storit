@@ -73,33 +73,32 @@ Spec: [`../folder_feature.md`](../folder_feature.md). Keep this checkpoint conci
   with `validateLibraryDrop` (Trash accepts non-empty payloads).
 - Details panel (`LibraryItemDetailsDrawer`): **done** (wired in `LibraryView.tsx`
   and verified via `cd frontend && yarn verify`).
+- P1 marquee selection: **implemented** (`marqueeSelection.ts`,
+  `useLibraryMarqueeSelection.ts`, `LibraryItemCollection.tsx`, `LibraryView.tsx`,
+  and focused tests). Fixed React Compiler ESLint errors in `useLibraryMarqueeSelection.ts`
+  (ref access during render and synchronous setState in effect).
 
 ## Risks and verification
 
-- `cd frontend && yarn verify` passes lint (0 errors, 0 warnings), format check,
-  typecheck, Jest (19 suites / 79 tests), and `next build`.
-- `yarn test-server` failed in two pre-existing CORS origin assertions
-  (`backend/cmd/server/main_test.go` and `backend/internal/middleware/tests/cors_test.go`,
-  returning `https://learnsoundstream.vercel.app`); all `folders` and `videos`
-  packages passed.
-- Remaining unimplemented spec details: marquee selection (P1).
-- Undo rename/move checks server versions; undoing folder creation first verifies
-  that the folder is still empty. Undo failures are surfaced to the user.
+- Frontend `yarn verify` build, TypeScript, lint, and Prettier checks passed;
+  `LibraryItemCollection.test.tsx` failed on `marquee-selection-rect` during
+  background marquee drag (1 of 83 tests failed; 19/20 suites passed).
+- Pending `yarn test-server` verification.
+- Pre-existing `yarn test-server` CORS origin assertions in `backend/cmd/server/main_test.go`
+  and `backend/internal/middleware/tests/cors_test.go` fail when `CORS_ALLOWED_ORIGINS`
+  is set to `https://learnsoundstream.vercel.app`; all `folders` and `videos` tests pass.
 - Historical risk remains: migration 000012 creates unused `folders_v2`, and its
   down migration can drop canonical data. Do not edit that applied migration.
-- Repository-wide `gofmt -l .` still reports two untouched pre-existing files:
+- Repository-wide `gofmt -l .` previously reported two untouched pre-existing files:
   `backend/internal/config/tests/config_test.go` and `backend/internal/videos/model.go`.
 
 ## Delivery phases
 
-Historical implementation phases: Browse UI, mutations, Trash, interactions, and
-undo-toast polish are implemented and Trash integration verification has passed.
-Spec Phase 4 (Polish/accessibility and performance), media size metadata/sort,
-folder child counts / media duration & thumbnail fallback, global/server-side
-search, and the details drawer wiring are complete; marquee selection remains.
+Historical phases and P1 marquee selection are implemented.
 
-Next action: implement P1 marquee selection in `LibraryView` / `LibraryItemCollection`
-with focused tests, then re-run `cd frontend && yarn verify`.
+Next action: investigate why `marquee-selection-rect` is not rendered in
+`LibraryItemCollection.test.tsx` during pointer drag, then re-run `cd frontend && yarn verify`
+and `yarn test-server`.
 
 ## Agent method
 
