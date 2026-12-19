@@ -3,10 +3,6 @@ name: Deploy to Oracle Cloud
 on:
   push:
     branches: [main]
-    paths:
-      - "backend/**"
-      - ".github/workflows/deploy.yml"
-      - "docker-compose.yml"
 
 jobs:
   deploy:
@@ -14,9 +10,26 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect backend changes
+        id: changes
+        run: |
+          if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            if git diff --quiet HEAD~1 HEAD -- backend/ .github/workflows/deploy.yml docker-compose.yml; then
+              echo "backend_changed=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "backend_changed=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "backend_changed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Deploy to Server via SSH
         uses: appleboy/ssh-action@master
+        env:
+          BACKEND_CHANGED: ${{ steps.changes.outputs.backend_changed }}
         with:
           host: 84.13.66.188
           username: ubuntu
@@ -24,7 +37,9 @@ jobs:
           script: |
             cd ~/storit
             git pull origin main
-            export COMMIT_HASH=$(git rev-parse --short HEAD)
-            export COMMIT_DATE=$(git log -1 --format=%cd --date=iso)
-            docker compose down
-            docker compose up -d --build
+            if [ "${BACKEND_CHANGED}" = "true" ]; then
+              export COMMIT_HASH=$(git rev-parse --short HEAD)
+              export COMMIT_DATE=$(git log -1 --format=%cd --date=iso)
+              docker compose down
+              docker compose up -d --build
+            fi

@@ -8,3 +8,4 @@ node_modules/
 install-state.gz
 setup-env.sh
 .gemini-harness.log
+backend/main
