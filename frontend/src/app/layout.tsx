@@ -2,10 +2,10 @@ import "@mantine/core/styles.css";
 import "./globals.css";
 
 import React from "react";
-import { ColorSchemeScript, mantineHtmlProps, MantineProvider } from "@mantine/core";
+import { ColorSchemeScript, mantineHtmlProps } from "@mantine/core";
 import QueryProvider from "@/providers/QueryProvider";
 import { ToastViewport } from "@/components/ToastViewport";
-import { cssVariablesResolver, theme } from "../../theme";
+import { AppThemeProvider } from "@/theme";
 
 export const metadata = {
   title: "Mantine Next.js template",
@@ -25,10 +25,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <QueryProvider>
-          <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver}>
+          <AppThemeProvider>
             <ToastViewport />
             {children}
-          </MantineProvider>
+          </AppThemeProvider>
         </QueryProvider>
       </body>
     </html>

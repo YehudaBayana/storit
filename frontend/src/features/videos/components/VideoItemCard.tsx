@@ -12,6 +12,8 @@ import {
   ActionIcon,
   Modal,
   Button,
+  Box,
+  SimpleGrid,
 } from "@mantine/core";
 import { IconDotsVertical, IconTrash } from "@tabler/icons-react";
 import { getVideoThumbnailUrl, Video } from "../api/videos";
@@ -68,67 +70,71 @@ export function VideoItemCard({
           onClick={() => onClick(video)}
           onDoubleClick={() => onDoubleClick?.(video)}
           aria-selected={isSelected}
-          style={
-            isSelected ? { outline: "2px solid var(--mantine-primary-color-filled)" } : undefined
-          }
-          className="cursor-pointer hover:shadow-sm transition-shadow flex flex-row items-center gap-4 relative"
+          style={{
+            cursor: "pointer",
+            position: "relative",
+            ...(isSelected ? { outline: "2px solid var(--mantine-primary-color-filled)" } : {}),
+          }}
         >
-          <div className="relative w-28 h-16 shrink-0">
-            <Image
-              src={thumbnailUrl}
-              height={64}
-              alt={video.title}
-              className="object-cover rounded"
-              fallbackSrc="https://placehold.co/600x400?text=No+Thumbnail"
-            />
-            <Badge
-              className="absolute bottom-1 right-1 text-[10px] px-1 py-0 opacity-90"
-              color="dark"
-              radius="sm"
+          <Group wrap="nowrap" gap="md" align="center">
+            <Box style={{ position: "relative", width: 112, height: 64, flexShrink: 0 }}>
+              <Image
+                src={thumbnailUrl}
+                height={64}
+                alt={video.title}
+                radius="sm"
+                fit="cover"
+                fallbackSrc="https://placehold.co/600x400?text=No+Thumbnail"
+              />
+              <Badge
+                color="neutral"
+                radius="sm"
+                style={{ position: "absolute", bottom: 4, right: 4, opacity: 0.9 }}
+              >
+                {durationFormatted}
+              </Badge>
+            </Box>
+            <SimpleGrid
+              cols={5}
+              spacing="xs"
+              style={{ flex: 1, minWidth: 0, alignItems: "center" }}
             >
-              {durationFormatted}
-            </Badge>
-          </div>
-          <div className="grow min-w-0 grid grid-cols-5 gap-2 items-center">
-            <div className="col-span-2 truncate">
-              <Text fw={500} size="sm" lineClamp={1}>
-                {video.title}
-              </Text>
-            </div>
-            <div>
+              <Box style={{ gridColumn: "span 2", overflow: "hidden" }}>
+                <Text fw={500} size="sm" lineClamp={1}>
+                  {video.title}
+                </Text>
+              </Box>
               <Text size="xs" c="dimmed">
                 {formatDate(video.created_at)}
               </Text>
-            </div>
-            <div>
               <Text size="xs" c="dimmed">
                 {formatFileSize(video.size_bytes)}
               </Text>
-            </div>
-            <div className="flex items-center justify-between">
-              <Text size="xs" c="dimmed" truncate>
-                {video.mime_type || "video/mp4"}
-              </Text>
-              <div onClick={handleMenuClick}>
-                <Menu shadow="md" width={200} position="bottom-end">
-                  <Menu.Target>
-                    <ActionIcon variant="subtle" color="gray" size="sm">
-                      <IconDotsVertical size={16} />
-                    </ActionIcon>
-                  </Menu.Target>
-                  <Menu.Dropdown>
-                    <Menu.Item
-                      color="red"
-                      leftSection={<IconTrash size={14} />}
-                      onClick={handleDeleteClick}
-                    >
-                      Delete
-                    </Menu.Item>
-                  </Menu.Dropdown>
-                </Menu>
-              </div>
-            </div>
-          </div>
+              <Group justify="space-between" wrap="nowrap">
+                <Text size="xs" c="dimmed" truncate>
+                  {video.mime_type || "video/mp4"}
+                </Text>
+                <Box onClick={handleMenuClick}>
+                  <Menu shadow="md" width={200} position="bottom-end">
+                    <Menu.Target>
+                      <ActionIcon variant="subtle" color="neutral" size="sm">
+                        <IconDotsVertical size={16} />
+                      </ActionIcon>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      <Menu.Item
+                        color="error"
+                        leftSection={<IconTrash size={14} />}
+                        onClick={handleDeleteClick}
+                      >
+                        Delete
+                      </Menu.Item>
+                    </Menu.Dropdown>
+                  </Menu>
+                </Box>
+              </Group>
+            </SimpleGrid>
+          </Group>
         </Card>
 
         <Modal
@@ -146,7 +152,7 @@ export function VideoItemCard({
             <Button variant="default" onClick={() => setDeleteModalOpened(false)}>
               Cancel
             </Button>
-            <Button color="red" loading={deleteMutation.isPending} onClick={handleDeleteConfirm}>
+            <Button color="error" loading={deleteMutation.isPending} onClick={handleDeleteConfirm}>
               Delete
             </Button>
           </Group>
@@ -165,12 +171,13 @@ export function VideoItemCard({
         onClick={() => onClick(video)}
         onDoubleClick={() => onDoubleClick?.(video)}
         aria-selected={isSelected}
-        style={
-          isSelected ? { outline: "2px solid var(--mantine-primary-color-filled)" } : undefined
-        }
-        className="cursor-pointer hover:shadow-md transition-shadow relative group"
+        style={{
+          cursor: "pointer",
+          position: "relative",
+          ...(isSelected ? { outline: "2px solid var(--mantine-primary-color-filled)" } : {}),
+        }}
       >
-        <Card.Section className="relative">
+        <Card.Section style={{ position: "relative" }}>
           <AspectRatio ratio={16 / 9}>
             <Image
               src={thumbnailUrl}
@@ -179,31 +186,22 @@ export function VideoItemCard({
             />
           </AspectRatio>
           <Badge
-            className="absolute bottom-2 right-2 opacity-90 text-xs px-1.5"
-            color="dark"
+            color="neutral"
             radius="sm"
+            style={{ position: "absolute", bottom: 8, right: 8, opacity: 0.9 }}
           >
             {durationFormatted}
           </Badge>
-          <div
-            className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity"
-            onClick={handleMenuClick}
-          >
+          <Box style={{ position: "absolute", top: 8, right: 8 }} onClick={handleMenuClick}>
             <Menu shadow="md" width={200} position="bottom-end">
               <Menu.Target>
-                <ActionIcon
-                  variant="filled"
-                  color="dark"
-                  radius="xl"
-                  size="sm"
-                  className="opacity-80 hover:opacity-100"
-                >
+                <ActionIcon variant="filled" color="neutral" radius="xl" size="sm">
                   <IconDotsVertical size={16} />
                 </ActionIcon>
               </Menu.Target>
               <Menu.Dropdown>
                 <Menu.Item
-                  color="red"
+                  color="error"
                   leftSection={<IconTrash size={14} />}
                   onClick={handleDeleteClick}
                 >
@@ -211,7 +209,7 @@ export function VideoItemCard({
                 </Menu.Item>
               </Menu.Dropdown>
             </Menu>
-          </div>
+          </Box>
         </Card.Section>
         <Group mt="xs" mb="xs" justify="space-between">
           <Text fw={500} size="sm" lineClamp={1} style={{ flex: 1 }}>
@@ -235,7 +233,7 @@ export function VideoItemCard({
           <Button variant="default" onClick={() => setDeleteModalOpened(false)}>
             Cancel
           </Button>
-          <Button color="red" loading={deleteMutation.isPending} onClick={handleDeleteConfirm}>
+          <Button color="error" loading={deleteMutation.isPending} onClick={handleDeleteConfirm}>
             Delete
           </Button>
         </Group>

@@ -80,7 +80,7 @@ export function FloatingVideoPlayer() {
   if (isMinimized) {
     return (
       <Portal>
-        <div
+        <Box
           style={{
             position: "fixed",
             bottom: `${pos.y}px`,
@@ -89,27 +89,40 @@ export function FloatingVideoPlayer() {
             boxShadow: "var(--mantine-shadow-xl)",
             maxWidth: floatingMaxWidth,
             maxHeight: floatingMaxHeight,
+            backgroundColor: "var(--app-surface-card)",
+            borderRadius: "var(--mantine-radius-lg)",
+            border: "1px solid var(--app-border-subtle)",
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
           }}
-          className="bg-dark-9 rounded-lg shadow-2xl flex flex-col overflow-hidden border border-dark-4"
         >
           <Group
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
-            className="bg-dark-8 px-3 py-2 cursor-grab active:cursor-grabbing select-none border-b border-dark-4 flex justify-between items-center touch-none"
+            style={{
+              backgroundColor: "var(--app-surface-elevated)",
+              borderBottom: "1px solid var(--app-border-subtle)",
+              cursor: "grab",
+              userSelect: "none",
+              touchAction: "none",
+            }}
+            px="sm"
+            py="xs"
             justify="space-between"
             gap="xs"
           >
             <Group gap="xs" style={{ overflow: "hidden", flex: 1 }}>
-              <Text size="sm" fw={500} truncate className="text-gray-200">
+              <Text size="sm" fw={500} truncate>
                 {activeVideo.title}
               </Text>
             </Group>
 
-            <Group gap={4} className="shrink-0" onPointerDown={(e) => e.stopPropagation()}>
+            <Group gap={4} style={{ flexShrink: 0 }} onPointerDown={(e) => e.stopPropagation()}>
               <ActionIcon
                 variant="subtle"
-                color="gray"
+                color="neutral"
                 size="sm"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -121,7 +134,7 @@ export function FloatingVideoPlayer() {
               </ActionIcon>
               <ActionIcon
                 variant="subtle"
-                color="red"
+                color="error"
                 size="sm"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -135,8 +148,17 @@ export function FloatingVideoPlayer() {
           </Group>
 
           <Box
-            className="relative flex items-center justify-center bg-black overflow-hidden w-full h-full object-fit"
-            style={{ aspectRatio: `${aspectRatio}` }}
+            style={{
+              position: "relative",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: "var(--mantine-color-black)",
+              overflow: "hidden",
+              width: "100%",
+              height: "100%",
+              aspectRatio: `${aspectRatio}`,
+            }}
           >
             <video
               ref={videoElementRef}
@@ -146,20 +168,34 @@ export function FloatingVideoPlayer() {
               onError={handlePlaybackError}
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={handleLoadedMetadata}
-              className="bg-black block w-full h-full object-fit pointer-events-auto"
+              style={{
+                backgroundColor: "var(--mantine-color-black)",
+                display: "block",
+                width: "100%",
+                height: "100%",
+                objectFit: "contain",
+              }}
             >
               <track kind="captions" />
             </video>
           </Box>
-        </div>
+        </Box>
       </Portal>
     );
   }
 
   return (
     <Portal>
-      <div
-        className="fixed inset-0 z-1000 flex items-center justify-center bg-black/60"
+      <Box
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 1000,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "rgba(0, 0, 0, 0.6)",
+        }}
         onMouseDown={(e) => {
           mousedownTargetRef.current = e.target;
         }}
@@ -170,9 +206,15 @@ export function FloatingVideoPlayer() {
           mousedownTargetRef.current = null;
         }}
       >
-        <div
-          className="bg-dark-9 flex flex-col overflow-hidden rounded-lg shadow-2xl border border-dark-4 bg-black"
+        <Box
           style={{
+            backgroundColor: "var(--app-surface-card)",
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+            borderRadius: "var(--mantine-radius-lg)",
+            boxShadow: "var(--mantine-shadow-xl)",
+            border: "1px solid var(--app-border-subtle)",
             aspectRatio: `${aspectRatio}`,
             maxWidth: modalMaxWidth,
             maxHeight: modalMaxHeight,
@@ -181,20 +223,26 @@ export function FloatingVideoPlayer() {
           onClick={(e) => e.stopPropagation()}
         >
           <Group
-            className="bg-dark-8 px-4 py-3 select-none border-b border-dark-4 flex justify-between items-center"
+            style={{
+              backgroundColor: "var(--app-surface-elevated)",
+              borderBottom: "1px solid var(--app-border-subtle)",
+              userSelect: "none",
+            }}
+            px="md"
+            py="sm"
             justify="space-between"
             gap="xs"
           >
-            <Group gap="xs" className="flex-1 overflow-hidden">
-              <Text size="md" fw={500} truncate className="text-gray-200">
+            <Group gap="xs" style={{ flex: 1, overflow: "hidden" }}>
+              <Text size="md" fw={500} truncate>
                 {activeVideo.title}
               </Text>
             </Group>
 
-            <Group gap={8} className="shrink-0">
+            <Group gap={8} style={{ flexShrink: 0 }}>
               <ActionIcon
                 variant="subtle"
-                color="gray"
+                color="neutral"
                 size="md"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -206,7 +254,7 @@ export function FloatingVideoPlayer() {
               </ActionIcon>
               <ActionIcon
                 variant="subtle"
-                color="red"
+                color="error"
                 size="md"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -220,8 +268,13 @@ export function FloatingVideoPlayer() {
           </Group>
 
           <Box
-            className="relative flex items-center justify-center overflow-hidden"
             style={{
+              position: "relative",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              overflow: "hidden",
+              backgroundColor: "var(--mantine-color-black)",
               aspectRatio: `${aspectRatio}`,
             }}
           >
@@ -233,13 +286,20 @@ export function FloatingVideoPlayer() {
               onError={handlePlaybackError}
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={handleLoadedMetadata}
-              className="bg-black block max-w-full max-h-full object-fit m-auto"
+              style={{
+                backgroundColor: "var(--mantine-color-black)",
+                display: "block",
+                maxWidth: "100%",
+                maxHeight: "100%",
+                objectFit: "contain",
+                margin: "auto",
+              }}
             >
               <track kind="captions" />
             </video>
           </Box>
-        </div>
-      </div>
+        </Box>
+      </Box>
     </Portal>
   );
 }
