@@ -5,18 +5,19 @@ import { useRouter, useSearchParams, useParams } from "next/navigation";
 import {
   useFolders,
   useFolderContents,
-  useCreateFolder,
   useUpdateFolder,
   useMoveLibraryItem,
   useRestoreLibraryItem,
   useEmptyTrash,
   useTrashItems,
+  useTrashItemCount,
   usePermanentlyDeleteTrashBatch,
   useBatchTrashItems,
   useBatchMoveItems,
-  useTrashItemCount,
 } from "../query/useFolders";
+import { useCreateLibraryFolder } from "../query/useLibraryBrowse";
 import { getFolderContents, LibraryItem } from "../api/folders";
+import { validateFolderName } from "../utils/libraryBrowse";
 import { useGetCurrentUser } from "@/features/auth/query/useAuth";
 import { useToastStore } from "@/store/useToastStore";
 import { useVideoPlayerStore } from "@/store/useVideoPlayerStore";
@@ -57,7 +58,7 @@ export function useFolderViewState() {
   const { data: trashData } = useTrashItems();
   const trashItemCountQuery = useTrashItemCount();
 
-  const createFolderMut = useCreateFolder();
+  const createFolderMut = useCreateLibraryFolder();
   const updateFolderMut = useUpdateFolder();
   const moveItemMut = useMoveLibraryItem();
   const restoreItemMut = useRestoreLibraryItem();
@@ -87,10 +88,14 @@ export function useFolderViewState() {
 
   const createFolderWithName = async (rawName: string): Promise<void> => {
     const trimmedName = rawName.trim();
-    if (!trimmedName) return;
+    const validationError = validateFolderName(trimmedName);
+    if (validationError) {
+      throw new Error(validationError);
+    }
     const folder = await createFolderMut.mutateAsync({
+      parentId: currentFolderID,
       name: trimmedName,
-      parent_id: currentFolderID,
+      idempotencyKey: window.crypto.randomUUID(),
     });
     setNewFolderName("");
     setCreateModalOpen(false);
@@ -99,19 +104,12 @@ export function useFolderViewState() {
       if (contents.length > 0) {
         throw new Error("This folder is no longer empty; it can't be undone.");
       }
-      await batchTrashMut.mutateAsync([
-        { type: "folder", id: folder.id, version: folder.version },
-      ]);
+      await batchTrashMut.mutateAsync([{ type: "folder", id: folder.id, version: folder.version }]);
     });
   };
 
-  const handleCreate = (nameOrEvent: string | React.FormEvent) => {
-    if (typeof nameOrEvent !== "string") {
-      nameOrEvent.preventDefault();
-      void createFolderWithName(newFolderName);
-      return;
-    }
-    return createFolderWithName(nameOrEvent);
+  const handleCreate = (name: string) => {
+    return createFolderWithName(name);
   };
 
   const handleStartInlineFolder = () => {
@@ -127,7 +125,11 @@ export function useFolderViewState() {
       return;
     }
     createFolderMut.mutate(
-      { name: trimmedName, parent_id: currentFolderID },
+      {
+        parentId: currentFolderID,
+        name: trimmedName,
+        idempotencyKey: window.crypto.randomUUID(),
+      },
       {
         onSuccess: (folder) => {
           setInlineFolder(null);
@@ -141,7 +143,10 @@ export function useFolderViewState() {
             ]);
           });
         },
-        onError: () => setInlineFolder(null),
+        onError: (error) => {
+          setInlineFolder(null);
+          showErrorToast(error.message || "Couldn't create folder.");
+        },
       },
     );
   };
@@ -468,6 +473,7 @@ export function useFolderViewState() {
     selectData,
     isPermanentDeletePending: permanentDeleteMut.isPending,
     isEmptyTrashPending: emptyTrashMut.isPending,
+    isCreateFolderPending: createFolderMut.isPending,
     navigateToFolder,
     handleCreate,
     handleStartInlineFolder,

@@ -44,6 +44,7 @@ export function FolderView() {
     selectData,
     isPermanentDeletePending,
     isEmptyTrashPending,
+    isCreateFolderPending,
     navigateToFolder,
     handleCreate,
     handleStartInlineFolder,
@@ -219,6 +220,7 @@ export function FolderView() {
           opened={createModalOpen}
           onClose={() => setCreateModalOpen(false)}
           onSubmit={handleCreate}
+          isLoading={isCreateFolderPending}
         />
 
         <UploadVideoModal
