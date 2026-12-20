@@ -23,8 +23,6 @@ export function FolderView() {
     trashItemCountQuery,
     uploadHook,
     selection,
-    newFolderName,
-    setNewFolderName,
     createModalOpen,
     setCreateModalOpen,
     renameFolderID,
@@ -220,8 +218,6 @@ export function FolderView() {
         <CreateFolderModal
           opened={createModalOpen}
           onClose={() => setCreateModalOpen(false)}
-          folderName={newFolderName}
-          onFolderNameChange={setNewFolderName}
           onSubmit={handleCreate}
         />
 

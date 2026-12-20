@@ -85,27 +85,33 @@ export function useFolderViewState() {
   const uploadHook = useFolderUpload(currentFolderID);
   const pathSegments = viewTrash ? [{ id: null, name: "Trash" }] : computedBreadcrumbs;
 
-  const handleCreate = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newFolderName.trim()) return;
-    createFolderMut.mutate(
-      { name: newFolderName, parent_id: currentFolderID },
-      {
-        onSuccess: (folder) => {
-          setNewFolderName("");
-          setCreateModalOpen(false);
-          registerUndo("Folder created", async () => {
-            const contents = await getFolderContents(folder.id);
-            if (contents.length > 0) {
-              throw new Error("This folder is no longer empty; it can't be undone.");
-            }
-            await batchTrashMut.mutateAsync([
-              { type: "folder", id: folder.id, version: folder.version },
-            ]);
-          });
-        },
-      },
-    );
+  const createFolderWithName = async (rawName: string): Promise<void> => {
+    const trimmedName = rawName.trim();
+    if (!trimmedName) return;
+    const folder = await createFolderMut.mutateAsync({
+      name: trimmedName,
+      parent_id: currentFolderID,
+    });
+    setNewFolderName("");
+    setCreateModalOpen(false);
+    registerUndo("Folder created", async () => {
+      const contents = await getFolderContents(folder.id);
+      if (contents.length > 0) {
+        throw new Error("This folder is no longer empty; it can't be undone.");
+      }
+      await batchTrashMut.mutateAsync([
+        { type: "folder", id: folder.id, version: folder.version },
+      ]);
+    });
+  };
+
+  const handleCreate = (nameOrEvent: string | React.FormEvent) => {
+    if (typeof nameOrEvent !== "string") {
+      nameOrEvent.preventDefault();
+      void createFolderWithName(newFolderName);
+      return;
+    }
+    return createFolderWithName(nameOrEvent);
   };
 
   const handleStartInlineFolder = () => {
